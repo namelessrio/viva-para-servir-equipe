@@ -63,6 +63,15 @@
    - **Modalidade "Atendimento no lar"**: rótulo atualizado na interface no lugar de "Sobrevivência" (preservando compatibilidade interna no banco).
    - **Novo participante → escolha de modalidade**: leva para Inscrições BR (quando BR / Atendimento no lar) ou formulário padrão VPS (quando VPS).
    - **Modo escuro (Dark Mode)** persistido em `localStorage` + melhorias de responsividade mobile e remoção de redundâncias.
+9. Melhorias avançadas nas **Inscrições BR** (publicadas em `viva-para-servir-equipe.vercel.app`):
+   - **Cálculo completo de PPI e renda per capita** (`server/br-registrations.ts`): salário mínimo padrão atualizado para **R\$ 1.621,00**, criança já nascida sempre somada aos moradores (sem duplicar caso já listada) e criança ainda não nascida (`unborn: true`) excluída da contagem; detalhamento de benefício + renda líquida − moradia = renda total ÷ moradores = per capita, percentual do SM, faixas `1/4 SM` e `1/2 SM` e pontuação PPI 1–10 (com Q1 inferida automaticamente).
+   - **Edição a qualquer momento**: todas as inscrições BR podem ser reabertas e editadas a qualquer momento (com trava automática do `codeBr` após ativação).
+   - **3 PDFs dedicados por inscrição** (`app/br-documents.ts`), sempre preenchendo **"Nome do beneficiário"** com o nome do participante:
+     - **Formulário do Beneficiário** — 6 páginas (`Formulario-Beneficiario-{código}.pdf`)
+     - **PPI Preenchido** — 3 páginas (`PPI-{código}.pdf`)
+     - **Termos de Cessão e Consentimento** — 4 páginas (`Termos-Cessao-Consentimento-{código}.pdf`, preservando o texto integral oficial de `app/term-model.ts` na página 1).
+   - **Importação inteligente no cadastro** (`app/br-smart-import.ts` + `tesseract.js`): lê imagens (OCR em português no navegador), texto colado (WhatsApp/anotações) ou Excel/CSV, identifica pessoas, endereço e dados extras, pergunta interativamente quem é cada pessoa (`Beneficiário`, `Mãe (e responsável principal)`, `Mãe`, `Responsável principal`, `Pai`, `Morador`, `Ignorar`) e distribui em 1 clique para os campos do formulário e moradores, listando o que ainda falta preencher.
+   - **Testes automatizados**: 31/31 testes passando (incluindo `tests/br-registrations.test.mjs`).
 
 ---
 

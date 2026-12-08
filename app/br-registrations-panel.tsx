@@ -13,19 +13,35 @@ import {
   X,
   Save,
   Lock,
+  Upload,
+  Sparkles,
+  Image as ImageIcon,
 } from 'lucide-react';
 import {
+  DEFAULT_MINIMUM_WAGE,
   PPI_QUESTIONS,
-  brAddressLine,
   brToExcelRow,
   computeBrDerived,
 } from '../server/br-registrations';
-import { download, documentHTML, escapeHTML, xlsx } from './spreadsheets';
-import { downloadAuthorization, textPdf } from './participant-documents';
+import { download, xlsx } from './spreadsheets';
+import {
+  downloadBrBeneficiaryFormPdf,
+  downloadBrPpiPdf,
+  downloadBrTermsPdf,
+} from './br-documents';
+import {
+  applySmartImportToForm,
+  extractFromImageFile,
+  extractFromSpreadsheetFile,
+  extractFromText,
+  type PersonRoleTarget,
+  type SmartImportBundle,
+} from './br-smart-import';
 
 type Row = Record<string, any>;
 
 const TABS = [
+  { id: 'import', label: 'Importar (Img/Texto/Excel)' },
   { id: 'id', label: 'Identificação' },
   { id: 'address', label: 'Endereço' },
   { id: 'family', label: 'Família' },
@@ -44,10 +60,24 @@ const STATUS_BADGE: Record<string, { label: string; color: string }> = {
   arquivado: { label: 'Arquivado / Não aceito', color: 'gray' },
 };
 
+const ROLE_OPTIONS: Array<{ id: PersonRoleTarget; label: string }> = [
+  { id: 'beneficiary', label: 'Beneficiário (criança)' },
+  { id: 'mother_guardian', label: 'Mãe (e responsável principal)' },
+  { id: 'mother', label: 'Mãe (somente mãe)' },
+  { id: 'guardian', label: 'Responsável principal (outro)' },
+  { id: 'father', label: 'Pai' },
+  { id: 'household', label: 'Outro morador da residência' },
+  { id: 'ignore', label: 'Ignorar este bloco' },
+];
+
 function fmtDate(v?: string) {
   if (!v) return 'Não informada';
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : v;
+}
+
+function fmtMoney(n: number) {
+  return `R$ ${Number(n || 0).toFixed(2).replace('.', ',')}`;
 }
 
 function listFromText(v: string): string[] {
@@ -60,17 +90,6 @@ function listFromText(v: string): string[] {
 function textFromList(v: unknown): string {
   if (Array.isArray(v)) return v.filter(Boolean).join(' | ');
   return String(v ?? '');
-}
-
-function buildBrSheetLines(reg: Row, today: string): string[] {
-  const row = brToExcelRow(reg, today);
-  const lines = [`Nome do beneficiário: ${reg.name || 'Não informado'}`];
-  for (const [k, val] of Object.entries(row)) {
-    if (val !== '' && val !== null && val !== undefined) {
-      lines.push(`${k}: ${val}`);
-    }
-  }
-  return lines;
 }
 
 export default function BrRegistrationsPanel({
@@ -98,19 +117,39 @@ export default function BrRegistrationsPanel({
   const [formTab, setFormTab] = useState('id');
   const [activating, setActivating] = useState<{ mode: 'br' | 'vps'; reg: Row; classIds: string[]; reason: string } | null>(null);
 
+  // Smart import states inside modal
+  const [pasteText, setPasteText] = useState('');
+  const [ocrStatus, setOcrStatus] = useState('');
+  const [importBundle, setImportBundle] = useState<SmartImportBundle | null>(null);
+  const [importFeedback, setImportFeedback] = useState('');
+
+  function resetImportState() {
+    setPasteText('');
+    setOcrStatus('');
+    setImportBundle(null);
+    setImportFeedback('');
+  }
+
+  function makeNewDraft() {
+    return {
+      ...br.defaults,
+      minimumWage: String(DEFAULT_MINIMUM_WAGE),
+      unborn: false,
+      codeBr: br.nextCodeBr,
+      status: 'pré-cadastro',
+      household: [
+        { source: 'child', name: '', birth: '', age: '', relationship: 'Criança inscrita', role: '', codeBr: br.nextCodeBr, isCaregiver: false },
+        { source: 'guardian', name: '', birth: '', age: '', relationship: 'Mãe', role: 'Responsável principal', codeBr: '', isCaregiver: true },
+      ],
+      ppiAnswers: {},
+    };
+  }
+
   useEffect(() => {
     if (autoOpenNew && br) {
-      setFormTab('id');
-      setEditing({
-        ...br.defaults,
-        codeBr: br.nextCodeBr,
-        status: 'pré-cadastro',
-        household: [
-          { source: 'child', name: '', birth: '', age: '', relationship: 'Criança inscrita', role: '', codeBr: br.nextCodeBr, isCaregiver: false },
-          { source: 'guardian', name: '', birth: '', age: '', relationship: 'Mãe', role: 'Responsável principal', codeBr: '', isCaregiver: true },
-        ],
-        ppiAnswers: {},
-      });
+      resetImportState();
+      setFormTab('import');
+      setEditing(makeNewDraft());
       onAutoOpenConsumed?.();
     }
   }, [autoOpenNew]);
@@ -139,23 +178,17 @@ export default function BrRegistrationsPanel({
   const archivedCount = rows.filter((r) => !r.isTest && r.status === 'arquivado').length;
 
   function openNew() {
-    setFormTab('id');
-    setEditing({
-      ...br.defaults,
-      codeBr: br.nextCodeBr,
-      status: 'pré-cadastro',
-      household: [
-        { source: 'child', name: '', birth: '', age: '', relationship: 'Criança inscrita', role: '', codeBr: br.nextCodeBr, isCaregiver: false },
-        { source: 'guardian', name: '', birth: '', age: '', relationship: 'Mãe', role: 'Responsável principal', codeBr: '', isCaregiver: true },
-      ],
-      ppiAnswers: {},
-    });
+    resetImportState();
+    setFormTab('import');
+    setEditing(makeNewDraft());
   }
 
   function openEdit(r: Row) {
+    resetImportState();
     setFormTab('id');
     setEditing({
       ...br.defaults,
+      minimumWage: r.minimumWage || String(DEFAULT_MINIMUM_WAGE),
       ...r,
       household: Array.isArray(r.household) ? r.household.map((m: Row) => ({ ...m })) : [],
       ppiAnswers: { ...(r.ppiAnswers || {}) },
@@ -172,44 +205,81 @@ export default function BrRegistrationsPanel({
     );
   }
 
-  async function downloadFicha(r: Row, format: 'pdf' | 'word') {
-    const code = r.codeBr || r.id.slice(0, 8);
-    const lines = buildBrSheetLines(r, state.today);
-    if (format === 'word') {
-      const html = documentHTML(
-        `Ficha de Inscrição BR · ${code}`,
-        `<table><tbody>${lines
-          .map((line) => {
-            const idx = line.indexOf(': ');
-            const k = idx > 0 ? line.slice(0, idx) : '';
-            const v = idx > 0 ? line.slice(idx + 2) : line;
-            return `<tr><th style="text-align:left;width:38%">${escapeHTML(k)}</th><td>${escapeHTML(v)}</td></tr>`;
-          })
-          .join('')}</tbody></table>`
-      );
-      download(html, `Ficha-BR-${code}.doc`, 'application/msword');
-      return;
-    }
-    await textPdf(`Ficha de Inscrição BR · ${code}`, lines, `Ficha-BR-${code}`);
+  function mergeBundles(existing: SmartImportBundle | null, incoming: SmartImportBundle): SmartImportBundle {
+    if (!existing) return incoming;
+    return {
+      rawText: [existing.rawText, incoming.rawText].filter(Boolean).join('\n\n'),
+      people: [...existing.people, ...incoming.people],
+      address: {
+        street: incoming.address.street || existing.address.street,
+        addressNumber: incoming.address.addressNumber || existing.address.addressNumber,
+        city: incoming.address.city || existing.address.city,
+        state: incoming.address.state || existing.address.state,
+        zip: incoming.address.zip || existing.address.zip,
+        apply: incoming.address.apply || existing.address.apply,
+      },
+      extras: {
+        schoolName: incoming.extras.schoolName || existing.extras.schoolName,
+        grade: incoming.extras.grade || existing.extras.grade,
+        weight: incoming.extras.weight || existing.extras.weight,
+        height: incoming.extras.height || existing.extras.height,
+        governmentBenefitName: incoming.extras.governmentBenefitName || existing.extras.governmentBenefitName,
+        governmentBenefitAmount: incoming.extras.governmentBenefitAmount || existing.extras.governmentBenefitAmount,
+        householdNetIncome: incoming.extras.householdNetIncome || existing.extras.householdNetIncome,
+        housingPayment: incoming.extras.housingPayment || existing.extras.housingPayment,
+        notes: [existing.extras.notes, incoming.extras.notes].filter(Boolean).join('\n'),
+      },
+    };
   }
 
-  async function downloadTermo(r: Row, format: 'pdf' | 'word') {
-    const gIsMother = String(r.guardianIsMother || 'Sim').toLowerCase() === 'sim';
-    const personLike = {
-      id: r.id,
-      name: r.name || '',
-      codeBr: r.codeBr || '',
-      codeVps: '',
-      birth: r.birth || '',
-      guardian: r.guardianName || (gIsMother ? r.motherName : '') || '',
-      mother: r.motherName || '',
-      father: r.fatherName || '',
-      phone: r.guardianPhone || r.motherPhone || '',
-      address: brAddressLine(r),
-      cpf: r.guardianCpf || (gIsMother ? r.motherCpf : '') || '',
-      classIds: [],
-    };
-    await downloadAuthorization(personLike, classes, r.termsDate || r.completedOn || state.today, format);
+  async function handleImportImages(files: FileList | null) {
+    if (!files?.length) return;
+    setImportFeedback('');
+    let currentBundle = importBundle;
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      setOcrStatus(`Lendo imagem ${i + 1} de ${files.length} (${f.name})… 0%`);
+      try {
+        const parsed = await extractFromImageFile(f, (pct) => {
+          setOcrStatus(`Lendo imagem ${i + 1} de ${files.length} (${f.name})… ${pct}%`);
+        });
+        currentBundle = mergeBundles(currentBundle, parsed);
+        setImportBundle(currentBundle);
+      } catch (e: any) {
+        setImportFeedback(`Não foi possível ler ${f.name}: ${e?.message || 'erro no OCR'}`);
+      }
+    }
+    setOcrStatus('');
+  }
+
+  async function handleImportExcel(files: FileList | null) {
+    const f = files?.[0];
+    if (!f) return;
+    setImportFeedback('');
+    try {
+      const parsed = await extractFromSpreadsheetFile(f);
+      setImportBundle((prev) => mergeBundles(prev, parsed));
+    } catch (e: any) {
+      setImportFeedback(`Erro ao ler planilha: ${e?.message || 'arquivo inválido'}`);
+    }
+  }
+
+  function handleAnalyzeText() {
+    if (!pasteText.trim()) return;
+    const parsed = extractFromText(pasteText, 'Texto colado');
+    setImportBundle((prev) => mergeBundles(prev, parsed));
+    setPasteText('');
+  }
+
+  function distributeBundle() {
+    if (!editing || !importBundle) return;
+    const { next, appliedFields, missingCore } = applySmartImportToForm(editing, importBundle);
+    setEditing(next);
+    setImportFeedback(
+      `Preenchidos automaticamente: ${appliedFields.length ? appliedFields.join(', ') : 'nenhum campo novo'}.` +
+        (missingCore.length ? ` Ainda falta conferir/preencher: ${missingCore.join(', ')}.` : ' Principais campos preenchidos!')
+    );
+    setFormTab('id');
   }
 
   async function saveEditing(e: React.FormEvent) {
@@ -281,7 +351,7 @@ export default function BrRegistrationsPanel({
             </span>
           </div>
           <strong style={{ fontSize: '1.35rem' }}>{br.nextCodeBr}</strong>
-          <small>Continua a sequência após o último código</small>
+          <small>Salário mínimo PPI: R$ 1.621,00</small>
         </div>
         <div className="metric card">
           <div className="metric-top">
@@ -302,7 +372,7 @@ export default function BrRegistrationsPanel({
           <div>
             <h2>Inscrições BR (Compassion · Pré-cadastro)</h2>
             <p>
-              Novas inscrições ficam em pré-cadastro sem alterar o total de participantes ativos. Ao ativar, o código BR é travado definitivamente. Cadastros não aceitos/arquivados podem ser migrados para o programa próprio VPS.
+              Edite qualquer inscrição a qualquer momento, importe imagens/texto/Excel para preenchimento guiado e baixe os 3 documentos oficiais (Formulário 6p, PPI 3p e Termos 4p) ou Excel completo.
             </p>
           </div>
           <div className="heading-actions">
@@ -325,7 +395,7 @@ export default function BrRegistrationsPanel({
           <label className="search">
             <Search size={18} />
             <input
-              placeholder="Buscar por código BR, criança, mãe, responsável ou entrevistador"
+              placeholder="Buscar por código BR, beneficiário, mãe, responsável ou entrevistador"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -347,16 +417,16 @@ export default function BrRegistrationsPanel({
             <thead>
               <tr>
                 <th>Código BR</th>
-                <th>Criança / Modalidade</th>
+                <th>Beneficiário / Modalidade</th>
                 <th>Responsável / Mãe</th>
-                <th>PPI · Renda</th>
+                <th>PPI · Renda (SM R$ 1.621)</th>
                 <th>Situação</th>
-                <th>Ações e arquivos</th>
+                <th>Editar, Downloads (6p / 3p / 4p) e Ativação</th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((r) => {
-                const d = r.derived || computeBrDerived(r, state.today);
+                const d = computeBrDerived(r, state.today);
                 const st = r.status || 'pré-cadastro';
                 const badge = STATUS_BADGE[st] || { label: st, color: 'gray' };
                 const isHomeCare = String(r.serviceType || '').toLowerCase().includes('lar') || String(r.fundingType || '').toLowerCase().includes('lar');
@@ -374,9 +444,9 @@ export default function BrRegistrationsPanel({
                       <small>{fmtDate(r.completedOn)}</small>
                     </td>
                     <td>
-                      <strong>{r.name || 'Sem nome preenchido'}</strong>
+                      <strong>{r.name || (d.unborn ? 'Gestante (criança ainda não nascida)' : 'Sem nome preenchido')}</strong>
                       <small>
-                        {d.childAge !== null ? `${d.childAge} anos` : 'Idade não informada'} ·{' '}
+                        {d.unborn ? 'Ainda não nasceu' : d.childAge !== null ? `${d.childAge} anos` : 'Idade não informada'} ·{' '}
                         {isHomeCare ? 'Atendimento no lar' : 'Atendimento no Projeto (BR)'}
                       </small>
                       <small>Preenchido por: {r.completedBy || '—'}</small>
@@ -386,9 +456,12 @@ export default function BrRegistrationsPanel({
                       <small>{r.guardianPhone || r.motherPhone || 'Telefone não informado'}</small>
                     </td>
                     <td>
-                      <strong>PPI: {d.ppiScore !== null ? d.ppiScore : 'Incompleto'}</strong>
+                      <strong>PPI: {d.ppiScore !== null ? `${d.ppiScore} pts` : 'Incompleto'}</strong>
                       <small>
-                        {d.householdCount} moradores · R$ {d.perCapita.toFixed(2)}/pessoa
+                        {d.householdCount} moradores ({d.unborn ? 'sem nascituro' : 'c/ beneficiário'})
+                      </small>
+                      <small>
+                        {fmtMoney(d.perCapita)}/pessoa · {d.minWagePercent}% do SM
                       </small>
                     </td>
                     <td>
@@ -398,19 +471,16 @@ export default function BrRegistrationsPanel({
                     <td>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                         <button className="button" onClick={() => openEdit(r)}>
-                          Abrir / editar
+                          Editar formulário
                         </button>
-                        <button className="button" onClick={() => downloadFicha(r, 'pdf')}>
-                          <Download size={14} /> Ficha PDF
+                        <button className="button" onClick={() => downloadBrBeneficiaryFormPdf(r, state.today)}>
+                          <Download size={14} /> Formulário (6p)
                         </button>
-                        <button className="button" onClick={() => downloadFicha(r, 'word')}>
-                          <FileText size={14} /> Ficha Word
+                        <button className="button" onClick={() => downloadBrPpiPdf(r, state.today)}>
+                          <Download size={14} /> PPI (3p)
                         </button>
-                        <button className="button" onClick={() => downloadTermo(r, 'pdf')}>
-                          <Download size={14} /> Termo PDF
-                        </button>
-                        <button className="button" onClick={() => downloadTermo(r, 'word')}>
-                          <FileText size={14} /> Termo Word
+                        <button className="button" onClick={() => downloadBrTermsPdf(r, classes, state.today)}>
+                          <Download size={14} /> Termos (4p)
                         </button>
                         <button className="button" onClick={() => exportExcel([r], `Inscricao-${r.codeBr || r.id.slice(0, 8)}.xlsx`)}>
                           Excel
@@ -548,16 +618,33 @@ export default function BrRegistrationsPanel({
 
       {editing && (
         <div className="scrim" onClick={() => setEditing(null)}>
-          <section role="dialog" aria-modal="true" className="dialog" style={{ maxWidth: 880 }} onClick={(e) => e.stopPropagation()}>
+          <section role="dialog" aria-modal="true" className="dialog" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
             <header>
               <div>
                 <small>INSCRIÇÃO BR · {editing.codeBr || br.nextCodeBr}</small>
-                <h2>{editing.id ? editing.name || 'Editar pré-cadastro BR' : 'Nova inscrição BR (pré-cadastro)'}</h2>
+                <h2>{editing.id ? editing.name || 'Editar formulário BR' : 'Nova inscrição BR (pré-cadastro)'}</h2>
               </div>
               <button className="icon-btn" aria-label="Fechar" onClick={() => setEditing(null)}>
                 <X size={22} />
               </button>
             </header>
+
+            {editing.id && (
+              <div className="document-actions" style={{ marginTop: 0, marginBottom: 14 }}>
+                <button type="button" className="button" onClick={() => downloadBrBeneficiaryFormPdf(editing, state.today)}>
+                  <Download size={15} /> Formulário do Beneficiário (6p)
+                </button>
+                <button type="button" className="button" onClick={() => downloadBrPpiPdf(editing, state.today)}>
+                  <Download size={15} /> PPI Preenchido (3p)
+                </button>
+                <button type="button" className="button" onClick={() => downloadBrTermsPdf(editing, classes, state.today)}>
+                  <Download size={15} /> Termos de Cessão e Consentimento (4p)
+                </button>
+                <button type="button" className="button" onClick={() => exportExcel([editing], `Inscricao-${editing.codeBr || editing.id.slice(0, 8)}.xlsx`)}>
+                  <Download size={15} /> Excel
+                </button>
+              </div>
+            )}
 
             <div className="tabs" style={{ flexWrap: 'wrap' }}>
               {TABS.map((t) => (
@@ -567,7 +654,154 @@ export default function BrRegistrationsPanel({
               ))}
             </div>
 
+            {importFeedback && <p className="notice">{importFeedback}</p>}
+
             <form onSubmit={saveEditing}>
+              {formTab === 'import' && (
+                <div>
+                  <p className="notice">
+                    <Sparkles size={18} /> Envie <strong>fotos de documentos</strong> (RG, CPF, Certidão, Cartão SUS, comprovante de endereço — leitura OCR direto no seu navegador), cole <strong>texto do WhatsApp</strong> ou envie um <strong>Excel/CSV</strong>. Depois escolha de quem é cada bloco de dados (Beneficiário, Mãe/Responsável, Pai, Morador) e clique em <strong>Distribuir no formulário</strong>.
+                  </p>
+
+                  <div className="filters" style={{ marginBottom: 14 }}>
+                    <label className="button primary" style={{ cursor: 'pointer' }}>
+                      <ImageIcon size={16} /> Importar imagens (OCR)
+                      <input
+                        type="file"
+                        accept="image/*"
+                        multiple
+                        className="file-input"
+                        onChange={(e) => {
+                          handleImportImages(e.target.files);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    <label className="button" style={{ cursor: 'pointer' }}>
+                      <Upload size={16} /> Importar Excel / CSV
+                      <input
+                        type="file"
+                        accept=".xlsx,.csv"
+                        className="file-input"
+                        onChange={(e) => {
+                          handleImportExcel(e.target.files);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                    {importBundle && (
+                      <button type="button" className="button" onClick={resetImportState}>
+                        Limpar leitura
+                      </button>
+                    )}
+                  </div>
+
+                  {ocrStatus && <p className="notice">{ocrStatus}</p>}
+
+                  <div className="form-grid" style={{ marginBottom: 16 }}>
+                    <label className="field wide">
+                      <span>Ou cole aqui os dados em texto (WhatsApp, ficha digitada, etc.)</span>
+                      <textarea
+                        rows={4}
+                        value={pasteText}
+                        onChange={(e) => setPasteText(e.target.value)}
+                        placeholder={'Ex.:\nCriança: Maria Clara da Silva, 12/05/2021, SUS 708001234567890\nMãe: Ana Paula da Silva, CPF 123.456.789-00, RG 1234567 SSP/AL, (82) 98123-4567\nEndereço: Rua Nova, nº 45, Canapi, AL, 57530-000'}
+                      />
+                    </label>
+                  </div>
+                  <div style={{ marginBottom: 18 }}>
+                    <button type="button" className="button" disabled={!pasteText.trim()} onClick={handleAnalyzeText}>
+                      <Sparkles size={15} /> Analisar texto colado
+                    </button>
+                  </div>
+
+                  {importBundle && (
+                    <div className="card" style={{ marginBottom: 16 }}>
+                      <div className="section-head">
+                        <div>
+                          <h3>Quem é cada pessoa encontrada?</h3>
+                          <p>Indique o papel de cada bloco abaixo (a mãe geralmente já vem sugerida como responsável principal).</p>
+                        </div>
+                        <button type="button" className="button primary" onClick={distributeBundle}>
+                          <CheckCircle2 size={16} /> Distribuir no formulário
+                        </button>
+                      </div>
+
+                      {importBundle.people.length === 0 && (
+                        <p className="muted">Nenhuma pessoa estruturada foi detectada automaticamente neste trecho — você pode conferir o endereço abaixo ou preencher manualmente nas abas.</p>
+                      )}
+
+                      {importBundle.people.map((person, idx) => (
+                        <div key={person.id} className="request-card" style={{ flexWrap: 'wrap', gap: 10, padding: '12px 0' }}>
+                          <div style={{ flex: 1, minWidth: 230 }}>
+                            <small>{person.sourceLabel}</small>
+                            <div>
+                              <strong>{person.name || '(Sem nome identificado)'}</strong>
+                            </div>
+                            <small>
+                              {[
+                                person.birth ? `Nasc: ${fmtDate(person.birth)}` : '',
+                                person.cpf ? `CPF: ${person.cpf}` : '',
+                                person.rg ? `RG: ${person.rg}${person.rgIssuer ? ' ' + person.rgIssuer : ''}` : '',
+                                person.phone ? `Tel: ${person.phone}` : '',
+                                person.sus ? `SUS: ${person.sus}` : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ') || 'Apenas nome detectado'}
+                            </small>
+                          </div>
+                          <div style={{ minWidth: 230 }}>
+                            <select
+                              aria-label={`Quem é ${person.name || idx + 1}?`}
+                              value={person.role}
+                              onChange={(e) => {
+                                const nextRole = e.target.value as PersonRoleTarget;
+                                setImportBundle((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        people: prev.people.map((x, i) => (i === idx ? { ...x, role: nextRole } : x)),
+                                      }
+                                    : prev
+                                );
+                              }}
+                            >
+                              {ROLE_OPTIONS.map((opt) => (
+                                <option key={opt.id} value={opt.id}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      ))}
+
+                      {(importBundle.address.street || importBundle.address.zip || importBundle.address.city) && (
+                        <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--line)' }}>
+                          <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                            <input
+                              type="checkbox"
+                              checked={importBundle.address.apply}
+                              onChange={(e) =>
+                                setImportBundle((prev) =>
+                                  prev ? { ...prev, address: { ...prev.address, apply: e.target.checked } } : prev
+                                )
+                              }
+                            />
+                            <span>
+                              <strong>Endereço detectado:</strong>{' '}
+                              {[importBundle.address.street, importBundle.address.city, importBundle.address.state, importBundle.address.zip]
+                                .filter(Boolean)
+                                .join(', ')}
+                            </span>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {formTab === 'id' && (
                 <div className="form-grid">
                   <label className="field">
@@ -587,8 +821,22 @@ export default function BrRegistrationsPanel({
                     </select>
                   </label>
                   <label className="field wide">
-                    <span>Nome completo da criança</span>
-                    <input value={editing.name || ''} onChange={(e) => setField('name', e.target.value)} required />
+                    <span>Nome completo do beneficiário (participante)</span>
+                    <input
+                      value={editing.name || ''}
+                      onChange={(e) => setField('name', e.target.value)}
+                      required={!editing.unborn}
+                      placeholder={editing.unborn ? 'Opcional enquanto criança ainda não nasceu' : 'Nome completo da criança'}
+                    />
+                  </label>
+                  <label className="field wide" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <input
+                      type="checkbox"
+                      style={{ width: 'auto', minHeight: 0 }}
+                      checked={!!editing.unborn}
+                      onChange={(e) => setField('unborn', e.target.checked)}
+                    />
+                    <span>Criança ainda não nasceu (gestante / Sobrevivência — não entra na contagem de moradores)</span>
                   </label>
                   <label className="field">
                     <span>Nome de preferência</span>
@@ -768,8 +1016,13 @@ export default function BrRegistrationsPanel({
 
               {formTab === 'household' && (
                 <div>
-                  <p className="muted" style={{ marginBottom: 10 }}>
-                    Quantidade de moradores confirmados: <strong>{editDerived?.householdCount || 0}</strong> (usado no cálculo da renda per capita e pergunta 1 do PPI).
+                  <p className="notice" style={{ marginBottom: 12 }}>
+                    <strong>Moradores considerados no cálculo do PPI e renda per capita: {editDerived?.householdCount || 0}</strong>{' '}
+                    {editDerived?.unborn
+                      ? '(criança ainda não nasceu — não conta nos moradores).'
+                      : editDerived?.childAutoAdded
+                        ? '(beneficiário já nascido incluído automaticamente na contagem!).'
+                        : '(beneficiário já nascido incluído na lista abaixo).'}
                   </p>
                   {(editing.household || []).map((m: Row, idx: number) => (
                     <div key={idx} className="filters" style={{ marginBottom: 8 }}>
@@ -856,7 +1109,7 @@ export default function BrRegistrationsPanel({
                     <input value={editing.performance || ''} onChange={(e) => setField('performance', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Afiliação religiosa da criança</span>
+                    <span>Afiliação religiosa do beneficiário</span>
                     <input value={editing.childReligion || ''} onChange={(e) => setField('childReligion', e.target.value)} />
                   </label>
                   <label className="field">
@@ -920,9 +1173,17 @@ export default function BrRegistrationsPanel({
 
               {formTab === 'ppi' && (
                 <div>
-                  <div className="notice" style={{ marginBottom: 12 }}>
-                    <strong>Pontuação PPI calculada:</strong>{' '}
-                    {editDerived?.ppiScore !== null ? `${editDerived?.ppiScore} pontos` : 'Incompleto (responda todas as 10 perguntas)'}
+                  <div className="notice" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6, marginBottom: 14 }}>
+                    <div>
+                      <strong>Pontuação PPI:</strong>{' '}
+                      {editDerived?.ppiScore !== null ? `${editDerived?.ppiScore} pontos` : 'Incompleto (responda todas as 10 perguntas)'}
+                    </div>
+                    <div>
+                      <strong>Cálculo de renda (SM = {fmtMoney(editDerived?.minimumWage || DEFAULT_MINIMUM_WAGE)}):</strong>{' '}
+                      ({fmtMoney(editDerived?.benefit || 0)} benefício + {fmtMoney(editDerived?.netIncome || 0)} renda − {fmtMoney(editDerived?.housing || 0)} aluguel) ={' '}
+                      <strong>{fmtMoney(editDerived?.totalIncome || 0)}</strong> ÷ <strong>{editDerived?.householdCount || 0} moradores</strong> ={' '}
+                      <strong>{fmtMoney(editDerived?.perCapita || 0)}/pessoa</strong> ({editDerived?.minWagePercent || 0}% do SM · {editDerived?.incomeBand})
+                    </div>
                   </div>
                   <div className="form-grid">
                     <label className="field">
@@ -977,6 +1238,17 @@ export default function BrRegistrationsPanel({
                     <input value={editing.housingPayment || ''} onChange={(e) => setField('housingPayment', e.target.value)} />
                   </label>
                   <label className="field">
+                    <span>Salário mínimo no Brasil (R$)</span>
+                    <input value={editing.minimumWage || String(DEFAULT_MINIMUM_WAGE)} onChange={(e) => setField('minimumWage', e.target.value)} />
+                  </label>
+                  <div className="field">
+                    <span>Cálculo per capita ({editDerived?.householdCount || 0} moradores)</span>
+                    <strong>
+                      {fmtMoney(editDerived?.totalIncome || 0)} total · {fmtMoney(editDerived?.perCapita || 0)}/pessoa ({editDerived?.minWagePercent || 0}% do SM)
+                    </strong>
+                    <small>{editDerived?.incomeBand}</small>
+                  </div>
+                  <label className="field">
                     <span>RG do responsável</span>
                     <input value={editing.guardianRg || ''} onChange={(e) => setField('guardianRg', e.target.value)} />
                   </label>
@@ -988,12 +1260,6 @@ export default function BrRegistrationsPanel({
                     <span>Data dos termos</span>
                     <input type="date" value={editing.termsDate || ''} onChange={(e) => setField('termsDate', e.target.value)} />
                   </label>
-                  <div className="field">
-                    <span>Renda calculada</span>
-                    <strong>
-                      Total: R$ {(editDerived?.totalIncome || 0).toFixed(2)} · Per capita: R$ {(editDerived?.perCapita || 0).toFixed(2)}
-                    </strong>
-                  </div>
                   <label className="field wide">
                     <span>Observações da visita / critérios adicionais</span>
                     <textarea rows={3} value={editing.observations || ''} onChange={(e) => setField('observations', e.target.value)} />
@@ -1039,7 +1305,7 @@ export default function BrRegistrationsPanel({
                   Cancelar
                 </button>
                 <button type="submit" disabled={busy} className="button primary">
-                  <Save size={16} /> {busy ? 'Salvando…' : 'Salvar pré-cadastro BR'}
+                  <Save size={16} /> {busy ? 'Salvando…' : 'Salvar inscrição BR'}
                 </button>
               </div>
             </form>

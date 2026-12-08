@@ -115,6 +115,8 @@ export const PPI_QUESTIONS: Array<{
   },
 ];
 
+export const DEFAULT_MINIMUM_WAGE = 1621;
+
 export const BR_DEFAULTS = {
   churchName: 'Primeira Igreja Batista em Canapi',
   projectName: 'Viva para Servir',
@@ -209,7 +211,8 @@ export const BR_DEFAULTS = {
   governmentBenefitAmount: '',
   householdNetIncome: '',
   housingPayment: '',
-  minimumWage: '',
+  minimumWage: '1621',
+  unborn: false,
   addressNumber: '',
   guardianRg: '',
   guardianRgIssuer: '',
@@ -274,17 +277,71 @@ export function inferQ1FromHousehold(count: number): string {
   return '';
 }
 
-export function resolvePpiAnswers(reg: Record<string, any>): Record<string, string> {
+function isChildMarkedUnborn(reg: Record<string, any>, today: string): boolean {
+  if (reg.unborn === true || String(reg.unborn || '').toLowerCase() === 'sim') return true;
+  if (reg.birth && /^\d{4}-\d{2}-\d{2}$/.test(String(reg.birth)) && String(reg.birth) > today) return true;
+  // When neither child name nor birth date is filled (e.g. pregnant mother pre-registration like BR066500368)
+  if (!String(reg.name || '').trim() && !String(reg.birth || '').trim()) return true;
+  return false;
+}
+
+function householdContainsChild(household: Array<Record<string, any>>, reg: Record<string, any>): boolean {
+  const norm = (s: unknown) =>
+    String(s ?? '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toLowerCase();
+  const childName = norm(reg.name);
+  const childCode = norm(reg.codeBr);
+  return household.some((m) => {
+    if (!m) return false;
+    if (m.source === 'child') return true;
+    const rel = norm(m.relationship);
+    if (rel.includes('crianca inscrita') || rel.includes('beneficiari')) return true;
+    if (childCode && norm(m.codeBr) === childCode) return true;
+    if (childName && norm(m.name) === childName) return true;
+    return false;
+  });
+}
+
+export function resolveEffectiveHouseholdCount(reg: Record<string, any>, today: string) {
+  const household = Array.isArray(reg.household)
+    ? reg.household.filter((m) => m && (String(m.name || '').trim() || String(m.relationship || '').trim()))
+    : [];
+  const unborn = isChildMarkedUnborn(reg, today);
+  const hasChildInList = householdContainsChild(household, reg);
+  let count = household.length;
+  let childCounted = false;
+  let childAutoAdded = false;
+  if (unborn) {
+    // Unborn child is NOT counted in residents
+    if (hasChildInList) {
+      count = Math.max(0, count - 1);
+    }
+    childCounted = false;
+  } else {
+    // Born child ALWAYS counts in residents
+    childCounted = true;
+    if (!hasChildInList) {
+      count += 1;
+      childAutoAdded = true;
+    }
+  }
+  return { household, count, unborn, childCounted, childAutoAdded };
+}
+
+export function resolvePpiAnswers(reg: Record<string, any>, today = new Date().toISOString().slice(0, 10)): Record<string, string> {
   const answers: Record<string, string> = { ...(reg.ppiAnswers || {}) };
-  const householdCount = Array.isArray(reg.household) ? reg.household.filter((m) => m && (m.name || m.relationship)).length : 0;
-  if (!answers['1'] && householdCount > 0) {
-    answers['1'] = inferQ1FromHousehold(householdCount);
+  const { count } = resolveEffectiveHouseholdCount(reg, today);
+  if (!answers['1'] && count > 0) {
+    answers['1'] = inferQ1FromHousehold(count);
   }
   return answers;
 }
 
-export function computePpiScore(reg: Record<string, any>): number | null {
-  const answers = resolvePpiAnswers(reg);
+export function computePpiScore(reg: Record<string, any>, today = new Date().toISOString().slice(0, 10)): number | null {
+  const answers = resolvePpiAnswers(reg, today);
   let sum = 0;
   for (let i = 1; i <= 10; i++) {
     const code = String(answers[String(i)] || '').trim().toUpperCase();
@@ -305,23 +362,47 @@ function parseMoney(v: unknown): number {
 }
 
 export function computeBrDerived(reg: Record<string, any>, today: string) {
-  const household = Array.isArray(reg.household)
-    ? reg.household.filter((m) => m && (String(m.name || '').trim() || String(m.relationship || '').trim()))
-    : [];
-  const householdCount = household.length;
+  const { count: householdCount, unborn, childCounted, childAutoAdded } = resolveEffectiveHouseholdCount(reg, today);
   const benefit = parseMoney(reg.governmentBenefitAmount);
   const net = parseMoney(reg.householdNetIncome);
   const housing = parseMoney(reg.housingPayment);
-  const totalIncome = Math.max(0, Math.round((benefit + net - housing) * 100) / 100);
+  const minWage = parseMoney(reg.minimumWage) || DEFAULT_MINIMUM_WAGE;
+  const grossIncome = Math.round((benefit + net) * 100) / 100;
+  const totalIncome = Math.max(0, Math.round((grossIncome - housing) * 100) / 100);
   const perCapita = householdCount > 0 ? Math.round((totalIncome / householdCount) * 100) / 100 : 0;
-  const ppiAnswers = resolvePpiAnswers(reg);
-  const ppiScore = computePpiScore(reg);
+  const minWageRatio = minWage > 0 ? Math.round((perCapita / minWage) * 1000) / 1000 : 0;
+  const minWagePercent = Math.round(minWageRatio * 1000) / 10;
+  const halfMinWage = Math.round((minWage / 2) * 100) / 100;
+  const quarterMinWage = Math.round((minWage / 4) * 100) / 100;
+  const incomeBand =
+    householdCount === 0
+      ? 'Moradores não informados'
+      : perCapita <= quarterMinWage
+        ? 'Até 1/4 do salário mínimo (alta vulnerabilidade)'
+        : perCapita <= halfMinWage
+          ? 'Até 1/2 salário mínimo (dentro do critério PPI)'
+          : 'Acima de 1/2 salário mínimo (conferir critérios adicionais)';
+  const ppiAnswers = resolvePpiAnswers(reg, today);
+  const ppiScore = computePpiScore(reg, today);
   const childAge = reg.birth ? age(reg.birth, today) : null;
   return {
     childAge,
     householdCount,
+    unborn,
+    childCounted,
+    childAutoAdded,
+    benefit,
+    netIncome: net,
+    housing,
+    grossIncome,
     totalIncome,
     perCapita,
+    minimumWage: minWage,
+    minWageRatio,
+    minWagePercent,
+    halfMinWage,
+    quarterMinWage,
+    incomeBand,
     ppiAnswers,
     ppiScore,
   };
