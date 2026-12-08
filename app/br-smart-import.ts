@@ -550,14 +550,22 @@ export function parseBrazilianTextForSlot(text: string, slot: DocSlot, previewUr
     }
   }
 
-  // Address detection (Equatorial, Casal, Correios, generic)
+  // Address detection (Equatorial, Casal, Correios, or plain pasted address)
   const cepMatch = /\b(\d{5}-\d{3})\b/.exec(normalized) || /CEP\s*[:=-]?\s*(\d{5}-?\d{3})/i.exec(normalized);
   if (cepMatch) out.address.zip = formatCep(cepMatch[1]);
-  const streetLine = lines.find((l) =>
-    /^(endere[cç]o|rua|r\.|av\.?|avenida|travessa|tv\.?|loteamento|lot\.?|conj\.?|conjunto|s[ií]tio|povoado|fazenda|pra[cç]a|estrada|rodovia|alameda)\b/i.test(l)
-  );
+  const streetLine =
+    lines.find((l) =>
+      /^(endere[cç]o|rua|r\.|av\.?|avenida|travessa|tv\.?|loteamento|lot\.?|conj\.?|conjunto|s[ií]tio|povoado|fazenda|pra[cç]a|estrada|rodovia|alameda|bairro|centro)\b/i.test(l)
+    ) ||
+    (slot === 'residence'
+      ? lines.find((l) => !/^cep\s*[:=-]?\s*\d/i.test(l) && !/^\d{5}-?\d{3}$/.test(l) && l.length >= 4)
+      : undefined);
   if (streetLine) {
-    const cleaned = streetLine.replace(/^endere[cç]o\s*[:=-]\s*/i, '').trim();
+    const cleaned = streetLine
+      .replace(/^endere[cç]o\s*[:=-]\s*/i, '')
+      .replace(/\bCEP\s*[:=-]?\s*\d{5}-?\d{3}\b/i, '')
+      .replace(/\s*,\s*$/, '')
+      .trim();
     out.address.street = cleaned;
     const numMatch = /(?:n[º°o.]*\s*|,\s*)(\d+[a-zA-Z]?|s\/n)\b/i.exec(cleaned);
     if (numMatch) out.address.addressNumber = numMatch[1];
@@ -576,25 +584,42 @@ export function parseBrazilianTextForSlot(text: string, slot: DocSlot, previewUr
   if (!out.address.state && /\balagoas\b/i.test(normalized)) out.address.state = 'Alagoas';
 
   if (slot === 'beneficiary') {
-    out.documentType = sus ? 'Cartão SUS' : /certid[aã]o/i.test(normalized) ? 'Certidão de Nascimento' : 'Documento do Beneficiário';
+    out.documentType = sus ? 'Cartão SUS' : /certid[aã]o/i.test(normalized) ? 'Certidão de Nascimento' : 'Beneficiário';
     out.beneficiary = { name: holderName, birth, sex, sus };
     if (filiacaoMother) out.mother.name = filiacaoMother;
     if (filiacaoFather) out.father.name = filiacaoFather;
   } else if (slot === 'mother_guardian') {
-    out.documentType = /habilita[cç][aã]o|cnh/i.test(normalized) ? 'CNH' : 'RG / CPF da Mãe';
+    out.documentType = /habilita[cç][aã]o|cnh/i.test(normalized) ? 'CNH' : 'Mãe / Responsável';
     out.mother = { name: holderName, birth, cpf: cpfs[0] || '', rg, rgIssuer, phone, email };
   } else if (slot === 'residence') {
-    out.documentType = /equatorial|energia/i.test(normalized)
-      ? 'Conta de Energia'
-      : /casal|[aá]gua/i.test(normalized)
-        ? 'Conta de Água'
-        : 'Comprovante de Residência';
+    out.documentType = 'Endereço';
   } else if (slot === 'father') {
-    out.documentType = 'Documento do Pai';
+    out.documentType = 'Pai';
     out.father = { name: holderName, birth, cpf: cpfs[0] || '', phone };
   } else if (slot === 'household') {
-    out.documentType = 'Documento de Morador';
-    if (holderName) out.otherPeople.push({ name: holderName, birth, relationship: 'Morador' });
+    out.documentType = 'Moradores';
+    for (const ln of lines) {
+      const lDate = toIsoDate(ln);
+      const relMatch = /\b(pai|m[aã]e|irm[aã]o|irm[aã]|av[oóô]|tio|tia|primo|prima|padrasto|madrasta|cunhad[ao]|sobrinh[ao])\b/i.exec(ln);
+      const cleanedLine = ln
+        .replace(/\b\d{2}[/.-]\d{2}[/.-]\d{4}\b/g, '')
+        .replace(/\b\d{4}-\d{2}-\d{2}\b/g, '')
+        .replace(/\b\d{1,2}\s*anos?\b/gi, '')
+        .replace(/\b(pai|m[aã]e|irm[aã]o|irm[aã]|av[oóô]|tio|tia|primo|prima|padrasto|madrasta|cunhad[ao]|sobrinh[ao])\b/gi, '')
+        .replace(/[,;:\-|/]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (cleanedLine.length >= 3) {
+        out.otherPeople.push({
+          name: cleanedLine,
+          birth: lDate,
+          relationship: relMatch ? relMatch[1][0].toUpperCase() + relMatch[1].slice(1).toLowerCase() : 'Morador',
+        });
+      }
+    }
+    if (!out.otherPeople.length && holderName) {
+      out.otherPeople.push({ name: holderName, birth, relationship: 'Morador' });
+    }
   } else {
     out.documentType = 'Documento';
     out.beneficiary = { name: holderName, birth, sex, sus };

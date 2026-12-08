@@ -15,7 +15,6 @@ import {
   Lock,
   Upload,
   Sparkles,
-  Image as ImageIcon,
 } from 'lucide-react';
 import {
   DEFAULT_MINIMUM_WAGE,
@@ -33,30 +32,18 @@ import {
 import {
   applySlotExtractionToForm,
   applySmartImportToForm,
-  extractDocumentForSlot,
   extractFromSpreadsheetFile,
   extractFromText,
+  parseBrazilianTextForSlot,
   type DocSlot,
   type PersonRoleTarget,
   type SmartImportBundle,
-  type StructuredDocExtraction,
 } from './br-smart-import';
 
 type Row = Record<string, any>;
 
-type SlotStatus = {
-  busy: boolean;
-  progress: string;
-  previewUrl: string;
-  engine?: 'ai-vision' | 'local-ocr';
-  documentType?: string;
-  appliedFields: string[];
-  rawText?: string;
-  error?: string;
-};
-
 const TABS = [
-  { id: 'import', label: 'Arrastar Documentos' },
+  { id: 'import', label: 'Texto Guia' },
   { id: 'id', label: 'Identificação' },
   { id: 'address', label: 'Endereço' },
   { id: 'family', label: 'Família' },
@@ -132,19 +119,23 @@ export default function BrRegistrationsPanel({
   const [formTab, setFormTab] = useState('id');
   const [activating, setActivating] = useState<{ mode: 'br' | 'vps'; reg: Row; classIds: string[]; reason: string } | null>(null);
 
-  // Smart import states inside modal
+  // Text guide states inside modal
+  const [slotTexts, setSlotTexts] = useState<Record<'beneficiary' | 'mother_guardian' | 'residence' | 'father' | 'household', string>>({
+    beneficiary: '',
+    mother_guardian: '',
+    residence: '',
+    father: '',
+    household: '',
+  });
   const [pasteText, setPasteText] = useState('');
   const [importBundle, setImportBundle] = useState<SmartImportBundle | null>(null);
   const [importFeedback, setImportFeedback] = useState('');
-  const [dragOverSlot, setDragOverSlot] = useState<DocSlot | null>(null);
-  const [slotStates, setSlotStates] = useState<Partial<Record<DocSlot, SlotStatus>>>({});
 
   function resetImportState() {
+    setSlotTexts({ beneficiary: '', mother_guardian: '', residence: '', father: '', household: '' });
     setPasteText('');
     setImportBundle(null);
     setImportFeedback('');
-    setDragOverSlot(null);
-    setSlotStates({});
   }
 
   function makeNewDraft() {
@@ -249,84 +240,62 @@ export default function BrRegistrationsPanel({
     };
   }
 
-  async function handleSlotFiles(slot: DocSlot, files: FileList | File[] | null) {
-    if (!files || !files.length || !editing) return;
-    const list = Array.from(files);
-    setImportFeedback('');
+  function applySlotTextsToForm(goToId = true) {
+    if (!editing) return;
     let currentEditing = editing;
     const allApplied: string[] = [];
-    let lastPreview = slotStates[slot]?.previewUrl || '';
-    let lastEngine: 'ai-vision' | 'local-ocr' | undefined = slotStates[slot]?.engine;
-    let lastDocType = slotStates[slot]?.documentType || '';
-    let lastRaw = slotStates[slot]?.rawText || '';
+    let lastMissing: string[] = [];
+    const guardianIsMother = String(currentEditing.guardianIsMother || 'Sim').toLowerCase() !== 'não';
 
-    for (let i = 0; i < list.length; i++) {
-      const f = list[i];
-      setSlotStates((prev) => ({
-        ...prev,
-        [slot]: {
-          busy: true,
-          progress: `Arquivo ${i + 1}/${list.length}: preparando ${f.name}…`,
-          previewUrl: lastPreview,
-          engine: lastEngine,
-          documentType: lastDocType,
-          appliedFields: prev[slot]?.appliedFields || [],
-          rawText: lastRaw,
-        },
-      }));
-      try {
-        const res: StructuredDocExtraction = await extractDocumentForSlot(f, slot, (msg) => {
-          setSlotStates((prev) => ({
-            ...prev,
-            [slot]: {
-              ...(prev[slot] || { busy: true, previewUrl: lastPreview, appliedFields: [] }),
-              busy: true,
-              progress: list.length > 1 ? `(${i + 1}/${list.length}) ${msg}` : msg,
-            },
-          }));
-        });
-        lastPreview = res.previewUrl || lastPreview;
-        lastEngine = res.engine;
-        lastDocType = res.documentType || lastDocType;
-        lastRaw = [lastRaw, res.rawText].filter(Boolean).join('\n---\n');
-
-        const applied = applySlotExtractionToForm(currentEditing, slot, res, {
-          guardianIsMother: String(currentEditing.guardianIsMother || 'Sim').toLowerCase() !== 'não',
-        });
-        currentEditing = applied.next;
-        allApplied.push(...applied.appliedFields);
-        setEditing(currentEditing);
-
-        setSlotStates((prev) => ({
-          ...prev,
-          [slot]: {
-            busy: false,
-            progress: '',
-            previewUrl: lastPreview,
-            engine: lastEngine,
-            documentType: lastDocType,
-            appliedFields: [...new Set([...(prev[slot]?.appliedFields || []), ...applied.appliedFields])],
-            rawText: lastRaw,
-          },
-        }));
-      } catch (e: any) {
-        setSlotStates((prev) => ({
-          ...prev,
-          [slot]: {
-            ...(prev[slot] || { previewUrl: lastPreview, appliedFields: [] }),
-            busy: false,
-            progress: '',
-            error: e?.message || 'Não foi possível ler este arquivo.',
-          },
-        }));
-      }
+    const order: Array<'beneficiary' | 'mother_guardian' | 'residence' | 'father' | 'household'> = [
+      'beneficiary',
+      'mother_guardian',
+      'residence',
+      'father',
+      'household',
+    ];
+    for (const slot of order) {
+      const txt = slotTexts[slot]?.trim();
+      if (!txt) continue;
+      const parsed = parseBrazilianTextForSlot(txt, slot);
+      const res = applySlotExtractionToForm(currentEditing, slot, parsed, { guardianIsMother });
+      currentEditing = res.next;
+      allApplied.push(...res.appliedFields);
+      lastMissing = res.missingCore;
     }
 
     const uniqueApplied = [...new Set(allApplied)];
-    if (uniqueApplied.length) {
-      setImportFeedback(`Campos preenchidos automaticamente: ${uniqueApplied.join(', ')}.`);
-    } else {
-      setImportFeedback('Imagem lida, mas nenhum campo legível foi identificado automaticamente. Confira o texto lido ou tente uma foto mais nítida.');
+    if (!uniqueApplied.length) {
+      setImportFeedback('Cole ou arraste algum texto em uma das caixas antes de aplicar.');
+      return;
+    }
+    setEditing(currentEditing);
+    setImportFeedback(
+      `Preenchidos pelo texto guia: ${uniqueApplied.join(', ')}.` +
+        (lastMissing.length ? ` Ainda falta completar: ${lastMissing.join(', ')}.` : ' Dados principais preenchidos!')
+    );
+    if (goToId) setFormTab('id');
+  }
+
+  function handleSlotTextDrop(slot: 'beneficiary' | 'mother_guardian' | 'residence' | 'father' | 'household', e: React.DragEvent<HTMLTextAreaElement>) {
+    const droppedText = e.dataTransfer.getData('text/plain');
+    if (droppedText) {
+      e.preventDefault();
+      setSlotTexts((prev) => ({
+        ...prev,
+        [slot]: prev[slot] ? `${prev[slot]}\n${droppedText}` : droppedText,
+      }));
+      return;
+    }
+    const f = e.dataTransfer.files?.[0];
+    if (f && (/text\//i.test(f.type) || /\.(txt|csv)$/i.test(f.name))) {
+      e.preventDefault();
+      f.text().then((txt) => {
+        setSlotTexts((prev) => ({
+          ...prev,
+          [slot]: prev[slot] ? `${prev[slot]}\n${txt}` : txt,
+        }));
+      });
     }
   }
 
@@ -738,260 +707,180 @@ export default function BrRegistrationsPanel({
               {formTab === 'import' && (
                 <div>
                   <p className="notice" style={{ marginBottom: 14 }}>
-                    <Sparkles size={18} /> <strong>Arraste e solte</strong> (ou toque para enviar pelo celular) cada documento na caixa certa abaixo — aceita <strong>foto (JPG/PNG) ou PDF</strong>. Os dados já preenchem automaticamente o formulário (você pode enviar frente e verso na mesma caixa).
+                    <Sparkles size={18} /> <strong>Cole ou arraste o texto</strong> de cada bloco abaixo (beneficiário, responsável/documento, endereço e demais moradores). Ao clicar em <strong>Preencher formulário</strong>, o sistema distribui tudo automaticamente para guiar o restante da inscrição.
                   </p>
 
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
                       gap: 12,
-                      marginBottom: 16,
+                      marginBottom: 14,
                     }}
                   >
-                    {(
-                      [
-                        {
-                          slot: 'beneficiary' as DocSlot,
-                          title: '1. Documento da Criança (Beneficiário)',
-                          hint: 'Certidão de Nascimento, RG/CIN ou Cartão SUS',
-                          fills: 'Nome, nascimento, gênero, SUS e filiação',
-                          summary: [editing.name, editing.birth ? fmtDate(editing.birth) : '', editing.sus ? `SUS ${editing.sus}` : '']
-                            .filter(Boolean)
-                            .join(' · '),
-                        },
-                        {
-                          slot: 'mother_guardian' as DocSlot,
-                          title: '2. Documento da Mãe / Responsável',
-                          hint: 'RG, CNH ou CPF (pode enviar frente e verso)',
-                          fills: 'Nome da mãe/responsável, nascimento, CPF, RG e órgão',
-                          summary: [
+                    <div
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: 12,
+                        padding: 12,
+                        background: 'var(--panel)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <strong style={{ fontSize: 14 }}>1. Beneficiário (Criança)</strong>
+                      <small className="muted">Nome completo, nascimento, gênero e Cartão SUS</small>
+                      <textarea
+                        rows={4}
+                        value={slotTexts.beneficiary}
+                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, beneficiary: e.target.value }))}
+                        onDrop={(e) => handleSlotTextDrop('beneficiary', e)}
+                        placeholder={'Cole ou arraste o texto aqui...\nEx.: Maria Clara da Silva\n12/05/2021 · Feminino\nSUS: 708001234567890'}
+                      />
+                      {(editing.name || editing.birth || editing.sus) && (
+                        <small style={{ color: 'var(--ok, #1b7f4b)' }}>
+                          Atual: {[editing.name, editing.birth ? fmtDate(editing.birth) : '', editing.sus ? `SUS ${editing.sus}` : ''].filter(Boolean).join(' · ')}
+                        </small>
+                      )}
+                    </div>
+
+                    <div
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: 12,
+                        padding: 12,
+                        background: 'var(--panel)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <strong style={{ fontSize: 14 }}>2. Mãe / Responsável e Documento</strong>
+                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                        <input
+                          type="checkbox"
+                          checked={String(editing.guardianIsMother || 'Sim').toLowerCase() !== 'não'}
+                          onChange={(e) => setField('guardianIsMother', e.target.checked ? 'Sim' : 'Não')}
+                        />
+                        <span>A mãe é a responsável principal</span>
+                      </label>
+                      <textarea
+                        rows={4}
+                        value={slotTexts.mother_guardian}
+                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, mother_guardian: e.target.value }))}
+                        onDrop={(e) => handleSlotTextDrop('mother_guardian', e)}
+                        placeholder={'Cole ou arraste o texto aqui...\nEx.: Ana Paula da Silva\nNasc: 10/03/1992 · CPF 123.456.789-00\nRG 1234567 SSP/AL · (82) 98123-4567'}
+                      />
+                      {(editing.motherName || editing.guardianName || editing.motherCpf) && (
+                        <small style={{ color: 'var(--ok, #1b7f4b)' }}>
+                          Atual:{' '}
+                          {[
                             editing.guardianIsMother === 'Não' ? editing.guardianName : editing.motherName,
                             editing.guardianIsMother === 'Não' ? editing.guardianCpf : editing.motherCpf,
                             editing.guardianRg ? `RG ${editing.guardianRg}${editing.guardianRgIssuer ? ' ' + editing.guardianRgIssuer : ''}` : '',
                           ]
                             .filter(Boolean)
-                            .join(' · '),
-                        },
-                        {
-                          slot: 'residence' as DocSlot,
-                          title: '3. Comprovante de Residência',
-                          hint: 'Conta de luz (Equatorial), água (Casal) ou internet',
-                          fills: 'Rua/sítio/bairro, número, cidade, estado e CEP',
-                          summary: [editing.street, editing.addressNumber ? `nº ${editing.addressNumber}` : '', editing.city, editing.zip]
-                            .filter(Boolean)
-                            .join(', '),
-                        },
-                      ]
-                    ).map((card) => {
-                      const st = slotStates[card.slot];
-                      const isOver = dragOverSlot === card.slot;
-                      return (
-                        <div
-                          key={card.slot}
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            if (dragOverSlot !== card.slot) setDragOverSlot(card.slot);
-                          }}
-                          onDragEnter={(e) => {
-                            e.preventDefault();
-                            setDragOverSlot(card.slot);
-                          }}
-                          onDragLeave={(e) => {
-                            e.preventDefault();
-                            if (dragOverSlot === card.slot) setDragOverSlot(null);
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            setDragOverSlot(null);
-                            if (e.dataTransfer.files?.length) {
-                              handleSlotFiles(card.slot, e.dataTransfer.files);
-                            }
-                          }}
-                          style={{
-                            border: isOver ? '2px solid var(--accent)' : '2px dashed var(--line)',
-                            borderRadius: 12,
-                            padding: 14,
-                            background: isOver ? 'var(--tint)' : 'var(--panel)',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 8,
-                            transition: 'border-color 0.15s, background 0.15s',
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-                            <strong style={{ fontSize: 14 }}>{card.title}</strong>
-                            {st?.engine && (
-                              <span className={'badge ' + (st.engine === 'ai-vision' ? 'green' : 'amber')}>
-                                {st.engine === 'ai-vision' ? 'IA Visão' : 'OCR local'}
-                              </span>
-                            )}
-                          </div>
-                          <small className="muted">{card.hint}</small>
+                            .join(' · ')}
+                        </small>
+                      )}
+                    </div>
 
-                          {card.slot === 'mother_guardian' && (
-                            <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-                              <input
-                                type="checkbox"
-                                checked={String(editing.guardianIsMother || 'Sim').toLowerCase() !== 'não'}
-                                onChange={(e) => setField('guardianIsMother', e.target.checked ? 'Sim' : 'Não')}
-                              />
-                              <span>A mãe é a responsável principal</span>
-                            </label>
-                          )}
-
-                          {st?.previewUrl && (
-                            <img
-                              src={st.previewUrl}
-                              alt={card.title}
-                              style={{
-                                width: '100%',
-                                maxHeight: 110,
-                                objectFit: 'cover',
-                                borderRadius: 8,
-                                border: '1px solid var(--line)',
-                              }}
-                            />
-                          )}
-
-                          <label
-                            className={'button ' + (st?.appliedFields?.length ? '' : 'primary')}
-                            style={{ cursor: 'pointer', justifyContent: 'center', textAlign: 'center' }}
-                          >
-                            <ImageIcon size={15} />{' '}
-                            {st?.busy ? 'Lendo…' : st?.previewUrl ? 'Arrastar / enviar outro arquivo' : 'Arrastar ou escolher foto / PDF'}
-                            <input
-                              type="file"
-                              accept="image/*,application/pdf"
-                              multiple
-                              className="file-input"
-                              disabled={!!st?.busy}
-                              onChange={(e) => {
-                                handleSlotFiles(card.slot, e.target.files);
-                                e.target.value = '';
-                              }}
-                            />
-                          </label>
-
-                          {st?.busy && <small style={{ color: 'var(--accent)', fontWeight: 600 }}>{st.progress}</small>}
-                          {st?.error && <small style={{ color: 'var(--danger, #c62828)' }}>{st.error}</small>}
-
-                          {st?.appliedFields?.length ? (
-                            <small style={{ color: 'var(--ok, #1b7f4b)', fontWeight: 600 }}>
-                              ✓ Preenchido: {st.appliedFields.join(', ')}
-                            </small>
-                          ) : (
-                            <small className="muted">Preenche: {card.fills}</small>
-                          )}
-
-                          {card.summary && (
-                            <div
-                              style={{
-                                fontSize: 12,
-                                padding: '6px 8px',
-                                borderRadius: 8,
-                                background: 'var(--tint)',
-                                wordBreak: 'break-word',
-                              }}
-                            >
-                              <strong>Atual:</strong> {card.summary}
-                            </div>
-                          )}
-
-                          {st?.rawText && (
-                            <details style={{ fontSize: 11.5 }}>
-                              <summary style={{ cursor: 'pointer', color: 'var(--muted)' }}>Ver texto lido</summary>
-                              <pre style={{ whiteSpace: 'pre-wrap', maxHeight: 90, overflow: 'auto', margin: '4px 0 0', fontSize: 11 }}>
-                                {st.rawText}
-                              </pre>
-                            </details>
-                          )}
-                        </div>
-                      );
-                    })}
+                    <div
+                      style={{
+                        border: '1px solid var(--line)',
+                        borderRadius: 12,
+                        padding: 12,
+                        background: 'var(--panel)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <strong style={{ fontSize: 14 }}>3. Endereço</strong>
+                      <small className="muted">Rua, sítio/povoado, número, bairro, cidade, estado e CEP</small>
+                      <textarea
+                        rows={4}
+                        value={slotTexts.residence}
+                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, residence: e.target.value }))}
+                        onDrop={(e) => handleSlotTextDrop('residence', e)}
+                        placeholder={'Cole ou arraste o texto aqui...\nEx.: Rua São José, nº 45, Centro\nCanapi - AL · CEP 57530-000'}
+                      />
+                      {(editing.street || editing.city) && (
+                        <small style={{ color: 'var(--ok, #1b7f4b)' }}>
+                          Atual: {[editing.street, editing.addressNumber ? `nº ${editing.addressNumber}` : '', editing.city, editing.zip].filter(Boolean).join(', ')}
+                        </small>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Optional secondary slots: Pai + Outros Moradores */}
                   <div
                     style={{
                       display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                      gap: 10,
-                      marginBottom: 16,
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                      gap: 12,
+                      marginBottom: 14,
                     }}
                   >
-                    {(
-                      [
-                        {
-                          slot: 'father' as DocSlot,
-                          title: 'Documento do Pai (opcional)',
-                          summary: [editing.fatherName, editing.fatherBirth ? fmtDate(editing.fatherBirth) : '', editing.fatherPhone]
-                            .filter(Boolean)
-                            .join(' · '),
-                        },
-                        {
-                          slot: 'household' as DocSlot,
-                          title: 'Documento de Outro Morador (irmão, avó…)',
-                          summary: `${editDerived?.householdCount || 0} morador(es) na casa`,
-                        },
-                      ]
-                    ).map((extra) => {
-                      const st = slotStates[extra.slot];
-                      const isOver = dragOverSlot === extra.slot;
-                      return (
-                        <div
-                          key={extra.slot}
-                          onDragOver={(e) => {
-                            e.preventDefault();
-                            if (dragOverSlot !== extra.slot) setDragOverSlot(extra.slot);
-                          }}
-                          onDragLeave={(e) => {
-                            e.preventDefault();
-                            if (dragOverSlot === extra.slot) setDragOverSlot(null);
-                          }}
-                          onDrop={(e) => {
-                            e.preventDefault();
-                            setDragOverSlot(null);
-                            if (e.dataTransfer.files?.length) handleSlotFiles(extra.slot, e.dataTransfer.files);
-                          }}
-                          style={{
-                            border: isOver ? '2px solid var(--accent)' : '1px dashed var(--line)',
-                            borderRadius: 10,
-                            padding: 10,
-                            background: isOver ? 'var(--tint)' : 'var(--panel)',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 6,
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                            <strong style={{ fontSize: 13 }}>{extra.title}</strong>
-                            <label className="button" style={{ cursor: 'pointer', padding: '5px 10px', fontSize: 12.5 }}>
-                              <Upload size={13} /> {st?.busy ? 'Lendo…' : 'Arrastar / Enviar'}
-                              <input
-                                type="file"
-                                accept="image/*,application/pdf"
-                                multiple
-                                className="file-input"
-                                disabled={!!st?.busy}
-                                onChange={(e) => {
-                                  handleSlotFiles(extra.slot, e.target.files);
-                                  e.target.value = '';
-                                }}
-                              />
-                            </label>
-                          </div>
-                          {st?.busy && <small style={{ color: 'var(--accent)' }}>{st.progress}</small>}
-                          {st?.error && <small style={{ color: 'var(--danger, #c62828)' }}>{st.error}</small>}
-                          {extra.summary && <small className="muted">{extra.summary}</small>}
-                        </div>
-                      );
-                    })}
+                    <div
+                      style={{
+                        border: '1px dashed var(--line)',
+                        borderRadius: 10,
+                        padding: 10,
+                        background: 'var(--panel)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <strong style={{ fontSize: 13 }}>4. Pai (opcional)</strong>
+                      <textarea
+                        rows={2}
+                        value={slotTexts.father}
+                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, father: e.target.value }))}
+                        onDrop={(e) => handleSlotTextDrop('father', e)}
+                        placeholder="Ex.: José Carlos da Silva, 05/08/1989, (82) 99999-0000"
+                      />
+                    </div>
+                    <div
+                      style={{
+                        border: '1px dashed var(--line)',
+                        borderRadius: 10,
+                        padding: 10,
+                        background: 'var(--panel)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <strong style={{ fontSize: 13 }}>5. Outros moradores da casa (opcional — 1 por linha)</strong>
+                      <textarea
+                        rows={2}
+                        value={slotTexts.household}
+                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, household: e.target.value }))}
+                        onDrop={(e) => handleSlotTextDrop('household', e)}
+                        placeholder={'Ex.:\nPedro Henrique, 10/02/2018, irmão\nDona Maria, avó'}
+                      />
+                    </div>
                   </div>
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
-                    <button type="button" className="button primary" onClick={() => setFormTab('id')}>
-                      <CheckCircle2 size={16} /> Conferir e completar formulário →
+                    <button
+                      type="button"
+                      className="button primary"
+                      onClick={() => applySlotTextsToForm(true)}
+                      disabled={
+                        !slotTexts.beneficiary.trim() &&
+                        !slotTexts.mother_guardian.trim() &&
+                        !slotTexts.residence.trim() &&
+                        !slotTexts.father.trim() &&
+                        !slotTexts.household.trim()
+                      }
+                    >
+                      <CheckCircle2 size={16} /> Preencher formulário e continuar →
+                    </button>
+                    <button type="button" className="button" onClick={() => setFormTab('id')}>
+                      Ir direto para o formulário
                     </button>
                     <label className="button" style={{ cursor: 'pointer' }}>
                       <Upload size={15} /> Importar Excel / CSV
@@ -1005,20 +894,20 @@ export default function BrRegistrationsPanel({
                         }}
                       />
                     </label>
-                    {(Object.keys(slotStates).length > 0 || importBundle) && (
+                    {(Object.values(slotTexts).some((v) => v.trim()) || importBundle) && (
                       <button type="button" className="button" onClick={resetImportState}>
-                        Limpar miniaturas
+                        Limpar textos
                       </button>
                     )}
                   </div>
 
                   <details style={{ marginBottom: 14 }}>
                     <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13.5 }}>
-                      Ou colar texto do WhatsApp / ficha digitada
+                      Ou colar tudo junto em um texto único (WhatsApp)
                     </summary>
                     <div className="form-grid" style={{ marginTop: 10, marginBottom: 10 }}>
                       <label className="field wide">
-                        <span>Cole os dados aqui e clique em Analisar</span>
+                        <span>Cole o texto inteiro aqui para classificar quem é cada pessoa</span>
                         <textarea
                           rows={4}
                           value={pasteText}
@@ -1028,7 +917,7 @@ export default function BrRegistrationsPanel({
                       </label>
                     </div>
                     <button type="button" className="button" disabled={!pasteText.trim()} onClick={handleAnalyzeText}>
-                      <Sparkles size={15} /> Analisar texto colado
+                      <Sparkles size={15} /> Analisar texto único
                     </button>
                   </details>
 
