@@ -10,7 +10,8 @@ function hashPassword(password) {
   return `scrypt:${salt}:${derived}`;
 }
 
-const backupDir = process.argv[2] || path.resolve(process.cwd(), '../backup_pkg');
+const filesOnly = process.argv.includes('--files-only');
+const backupDir = process.argv.slice(2).find((a) => !a.startsWith('--')) || path.resolve(process.cwd(), '../backup_pkg');
 const dbUrl = process.env.TURSO_DATABASE_URL || 'file:./local-vps2.db';
 const authToken = process.env.TURSO_AUTH_TOKEN;
 const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
@@ -129,11 +130,15 @@ for (const a of state.audit || []) {
   });
 }
 
-// Batch execute in chunks of 100
-for (let i = 0; i < stmts.length; i += 100) {
-  await client.batch(stmts.slice(i, i + 100), 'write');
+if (!filesOnly) {
+  // Batch execute in chunks of 100
+  for (let i = 0; i < stmts.length; i += 100) {
+    await client.batch(stmts.slice(i, i + 100), 'write');
+  }
+  console.log(`Imported ${stmts.length} database statements.`);
+} else {
+  console.log('Skipping DB entities (--files-only).');
 }
-console.log(`Imported ${stmts.length} database statements.`);
 
 const blobAccess = process.env.BLOB_ACCESS === 'public' ? 'public' : 'private';
 
@@ -157,21 +162,26 @@ async function storeBlob(key, bytes, contentType) {
 // Upload photos
 const photosDir = path.join(backupDir, 'photos');
 const photoEntries = await fs.readdir(photosDir).catch(() => []);
-let photoCount = 0;
-for (const fn of photoEntries) {
-  const ext = path.extname(fn).toLowerCase();
-  const personId = path.basename(fn, ext);
-  const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-  const bytes = await fs.readFile(path.join(photosDir, fn));
-  const key = `vps2/people/${personId}/photo${ext}`;
-  const storageKey = await storeBlob(key, bytes, mime);
-  await client.execute({
-    sql: 'INSERT OR REPLACE INTO vps2_files(id, kind, record_id, name, mime, size, storage_key, actor, created) VALUES(?,?,?,?,?,?,?,?,?)',
-    args: [`photo:${personId}`, 'people', personId, fn, mime, bytes.length, storageKey, 'migration', now],
-  });
-  photoCount++;
+let photoCount = photoEntries.length;
+if (!filesOnly) {
+  photoCount = 0;
+  for (const fn of photoEntries) {
+    const ext = path.extname(fn).toLowerCase();
+    const personId = path.basename(fn, ext);
+    const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    const bytes = await fs.readFile(path.join(photosDir, fn));
+    const key = `vps2/people/${personId}/photo${ext}`;
+    const storageKey = await storeBlob(key, bytes, mime);
+    await client.execute({
+      sql: 'INSERT OR REPLACE INTO vps2_files(id, kind, record_id, name, mime, size, storage_key, actor, created) VALUES(?,?,?,?,?,?,?,?,?)',
+      args: [`photo:${personId}`, 'people', personId, fn, mime, bytes.length, storageKey, 'migration', now],
+    });
+    photoCount++;
+  }
+  console.log(`Imported ${photoCount} photos.`);
+} else {
+  console.log(`Skipping ${photoCount} photos (--files-only).`);
 }
-console.log(`Imported ${photoCount} photos.`);
 
 // Upload attachments
 const filesDir = path.join(backupDir, 'files');
@@ -183,11 +193,14 @@ for (const fn of fileEntries) {
   const fid = sep > 0 ? fn.slice(0, sep) : fn;
   const meta = fileMetaMap.get(fid) || { id: fid, kind: 'letters', record_id: '', name: fn, mime: 'application/octet-stream' };
   const bytes = await fs.readFile(path.join(filesDir, fn));
-  const key = `vps2/${meta.kind}/${meta.record_id}/${fid}_${meta.name}`;
+  const safeKind = String(meta.kind || 'letters').replace(/[^a-zA-Z0-9_-]/g, '') || 'letters';
+  const safeRecord = String(meta.record_id || 'unlinked').replace(/[^a-zA-Z0-9_:-]/g, '') || 'unlinked';
+  const safeName = String(meta.name || fn).replace(/[\\/]+/g, '_').trim() || fn;
+  const key = `vps2/${safeKind}/${safeRecord}/${fid}_${safeName}`.replace(/\/+/g, '/');
   const storageKey = await storeBlob(key, bytes, meta.mime || 'application/octet-stream');
   await client.execute({
     sql: 'INSERT OR REPLACE INTO vps2_files(id, kind, record_id, name, mime, size, storage_key, actor, created) VALUES(?,?,?,?,?,?,?,?,?)',
-    args: [fid, meta.kind, meta.record_id || '', meta.name || fn, meta.mime || 'application/octet-stream', bytes.length, storageKey, 'migration', now],
+    args: [fid, meta.kind || 'letters', meta.record_id || '', meta.name || fn, meta.mime || 'application/octet-stream', bytes.length, storageKey, 'migration', now],
   });
   fileCount++;
 }
