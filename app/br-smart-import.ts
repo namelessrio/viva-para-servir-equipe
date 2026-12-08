@@ -300,14 +300,16 @@ export async function prepareDocumentDataUrl(file: File): Promise<string> {
 }
 
 /**
- * Canvas preprocessing (grayscale + contrast stretching) for local Tesseract fallback.
+ * Canvas preprocessing for local Tesseract fallback:
+ * - 'grayscale': contrast-stretched grayscale (best for colored IDs/RG/CNH/SUS)
+ * - 'otsu': adaptive binary threshold (best for white-paper Certidão / Equatorial bills with shadows)
  */
-async function preprocessForLocalOcr(dataUrl: string): Promise<string> {
+async function preprocessForLocalOcr(dataUrl: string, mode: 'grayscale' | 'otsu' = 'grayscale'): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       try {
-        const scale = img.width < 1200 ? Math.min(2, 1600 / Math.max(1, img.width)) : 1;
+        const scale = img.width < 1300 ? Math.min(2.2, 1800 / Math.max(1, img.width)) : 1;
         const w = Math.round(img.width * scale);
         const h = Math.round(img.height * scale);
         const canvas = document.createElement('canvas');
@@ -320,18 +322,47 @@ async function preprocessForLocalOcr(dataUrl: string): Promise<string> {
         let min = 255;
         let max = 0;
         const grays = new Uint8Array(w * h);
+        const hist = new Uint32Array(256);
         for (let i = 0, p = 0; i < d.length; i += 4, p++) {
           const g = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
           grays[p] = g;
+          hist[g]++;
           if (g < min) min = g;
           if (g > max) max = g;
         }
-        const range = Math.max(1, max - min);
-        for (let i = 0, p = 0; i < d.length; i += 4, p++) {
-          let v = Math.round(((grays[p] - min) * 255) / range);
-          // Slight S-curve contrast boost without destroying faint colored text
-          v = v < 128 ? Math.max(0, Math.round(v * 0.85)) : Math.min(255, Math.round(128 + (v - 128) * 1.2));
-          d[i] = d[i + 1] = d[i + 2] = v;
+        if (mode === 'otsu') {
+          const total = w * h;
+          let sum = 0;
+          for (let t = 0; t < 256; t++) sum += t * hist[t];
+          let sumB = 0;
+          let wB = 0;
+          let maxVar = 0;
+          let threshold = 128;
+          for (let t = 0; t < 256; t++) {
+            wB += hist[t];
+            if (wB === 0) continue;
+            const wF = total - wB;
+            if (wF === 0) break;
+            sumB += t * hist[t];
+            const mB = sumB / wB;
+            const mF = (sum - sumB) / wF;
+            const between = wB * wF * (mB - mF) * (mB - mF);
+            if (between > maxVar) {
+              maxVar = between;
+              threshold = t;
+            }
+          }
+          for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+            const v = grays[p] > threshold ? 255 : 0;
+            d[i] = d[i + 1] = d[i + 2] = v;
+          }
+        } else {
+          const range = Math.max(1, max - min);
+          for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+            let v = Math.round(((grays[p] - min) * 255) / range);
+            v = v < 128 ? Math.max(0, Math.round(v * 0.85)) : Math.min(255, Math.round(128 + (v - 128) * 1.25));
+            d[i] = d[i + 1] = d[i + 2] = v;
+          }
         }
         ctx.putImageData(imgData, 0, 0);
         resolve(canvas.toDataURL('image/png'));
@@ -342,6 +373,19 @@ async function preprocessForLocalOcr(dataUrl: string): Promise<string> {
     img.onerror = () => resolve(dataUrl);
     img.src = dataUrl;
   });
+}
+
+function scoreExtraction(e: StructuredDocExtraction): number {
+  let score = 0;
+  const fields = [
+    e.beneficiary.name, e.beneficiary.birth, e.beneficiary.sus, e.beneficiary.sex,
+    e.mother.name, e.mother.birth, e.mother.cpf, e.mother.rg, e.mother.rgIssuer, e.mother.phone,
+    e.father.name, e.father.birth,
+    e.address.street, e.address.addressNumber, e.address.city, e.address.zip,
+  ];
+  for (const f of fields) if (f) score += 2;
+  if (e.otherPeople.length) score += 2;
+  return score;
 }
 
 function emptyStructured(previewUrl: string, engine: 'ai-vision' | 'local-ocr', model?: string): StructuredDocExtraction {
@@ -592,7 +636,7 @@ export async function extractDocumentForSlot(
   }
 
   onProgress?.('Melhorando contraste da imagem para leitura local…');
-  const enhanced = await preprocessForLocalOcr(dataUrl);
+  const enhancedGray = await preprocessForLocalOcr(dataUrl, 'grayscale');
   const { createWorker } = await import('tesseract.js');
   const worker = await createWorker('por', 1, {
     logger: (m: any) => {
@@ -602,8 +646,21 @@ export async function extractDocumentForSlot(
     },
   });
   try {
-    const { data } = await worker.recognize(enhanced);
-    return parseBrazilianTextForSlot(data.text || '', slot, dataUrl);
+    const pass1 = await worker.recognize(enhancedGray);
+    const parsed1 = parseBrazilianTextForSlot(pass1.data.text || '', slot, dataUrl);
+    const score1 = scoreExtraction(parsed1);
+    if (score1 >= 4 && (pass1.data.confidence || 0) >= 65) {
+      return parsed1;
+    }
+    onProgress?.('Fazendo 2ª leitura em alto contraste…');
+    const enhancedOtsu = await preprocessForLocalOcr(dataUrl, 'otsu');
+    const pass2 = await worker.recognize(enhancedOtsu);
+    const parsed2 = parseBrazilianTextForSlot(pass2.data.text || '', slot, dataUrl);
+    const score2 = scoreExtraction(parsed2);
+    if (score2 > score1 || (score2 === score1 && (pass2.data.confidence || 0) > (pass1.data.confidence || 0))) {
+      return parsed2;
+    }
+    return parsed1;
   } finally {
     await worker.terminate();
   }

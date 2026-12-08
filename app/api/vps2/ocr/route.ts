@@ -120,6 +120,49 @@ async function callGatewayVision(
   return { ok: true as const, data: parsed, model };
 }
 
+async function callDirectGeminiVision(
+  apiKey: string,
+  slot: DocSlot,
+  imageDataUrl: string,
+  fileName: string
+) {
+  const m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(imageDataUrl);
+  if (!m) return { ok: false as const, status: 400, error: 'bad_data_url' };
+  const [, mimeType, base64Data] = m;
+  const model = 'gemini-2.5-flash';
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: SYSTEM_PROMPT }] },
+        generationConfig: { temperature: 0, responseMimeType: 'application/json' },
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `${SLOT_INSTRUCTIONS[slot]}\nArquivo enviado: ${fileName || 'documento'}.\nLeia cuidadosamente a imagem mesmo que esteja girada, com sombra ou foto de celular, e retorne o JSON preenchido.`,
+              },
+              { inlineData: { mimeType, data: base64Data } },
+            ],
+          },
+        ],
+      }),
+    }
+  );
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    return { ok: false as const, status: res.status, error: errText.slice(0, 300) };
+  }
+  const body = await res.json();
+  const text = (body?.candidates?.[0]?.content?.parts || []).map((p: any) => p?.text || '').join('');
+  const parsed = extractJsonObject(text);
+  if (!parsed) return { ok: false as const, status: 502, error: 'invalid_json' };
+  return { ok: true as const, data: parsed, model: `google/${model}` };
+}
+
 export async function POST(req: Request) {
   const session = readSessionFromRequest(req);
   if (!session?.userId) {
@@ -141,6 +184,23 @@ export async function POST(req: Request) {
 
   if (!imageDataUrl.startsWith('data:image/') || imageDataUrl.length > 8_500_000) {
     return Response.json({ ok: false, error: 'Imagem inválida ou muito grande.' }, { status: 400 });
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_GENERATIVE_AI_API_KEY || '';
+  if (geminiKey) {
+    try {
+      const direct = await callDirectGeminiVision(geminiKey, slot, imageDataUrl, fileName);
+      if (direct.ok) {
+        return Response.json({
+          ok: true,
+          engine: 'ai-vision',
+          model: direct.model,
+          data: direct.data,
+        });
+      }
+    } catch {
+      // Fall through to Vercel AI Gateway
+    }
   }
 
   const token =

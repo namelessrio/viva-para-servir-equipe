@@ -1133,8 +1133,8 @@ export default function BrRegistrationsPanel({
                   <label className="field">
                     <span>Local / modalidade de atendimento</span>
                     <select value={editing.serviceType || 'Atendimento no Projeto'} onChange={(e) => setField('serviceType', e.target.value)}>
-                      <option value="Atendimento no Projeto">Atendimento no Projeto (BR · 3+ anos)</option>
-                      <option value="Atendimento no Lar">Atendimento no Lar (1 a 3 anos / gestante)</option>
+                      <option value="Atendimento no Projeto">BR (Atendimento no Projeto)</option>
+                      <option value="Atendimento no Lar">Atendimento no Lar</option>
                     </select>
                   </label>
                   <label className="field wide">
