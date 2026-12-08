@@ -193,8 +193,29 @@ for (const fn of fileEntries) {
 }
 console.log(`Imported ${fileCount} attachment files.`);
 
-await client.execute({
-  sql: "INSERT OR REPLACE INTO vps2_settings(id, value) VALUES('migration_complete', ?)",
-  args: [JSON.stringify({ completedAt: now, participants: (state.people || []).length, classes: (state.classes || []).length, attendance: (state.attendance || []).length, photos: photoCount, letterFiles: fileCount })],
+const summary = JSON.stringify({
+  completedAt: now,
+  participants: (state.people || []).length,
+  classes: (state.classes || []).length,
+  enrollments: (state.enrollments || []).length,
+  attendance: (state.attendance || []).length,
+  users: (state.users || []).length,
+  points: (state.points || []).length,
+  photos: photoCount,
+  letterFiles: fileCount,
 });
-console.log('Migration complete!');
+await client.batch([
+  {
+    sql: "INSERT OR REPLACE INTO vps2_settings(id, value) VALUES('migration_complete', ?)",
+    args: [summary],
+  },
+  {
+    sql: "INSERT OR REPLACE INTO vps2_settings(id, value) VALUES('migration_report', ?)",
+    args: [summary],
+  },
+  {
+    sql: "INSERT OR REPLACE INTO vps2_settings(id, value) VALUES('initialized', ?)",
+    args: [now],
+  },
+], 'write');
+console.log('Migration complete!', summary);

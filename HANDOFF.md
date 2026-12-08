@@ -13,7 +13,7 @@
 | `viva-para-servir-responsaveis` (`prj_lZioB2zoYoQfxqCcHH7v0BBoQMXK`) | `responsavel.vivaparaservir.com` | Portal dos responsáveis | `namelessrio/viva-para-servir-2` |
 | `viva-para-servir-equipe` (`prj_2HViAxKHuXCDLFdlEm0RITMv9RxH`) | `viva-para-servir-equipe.vercel.app` (e futuro subdomínio ex.: `equipe.vivaparaservir.com`) | **VPS 2.0 — Administração (este projeto)** | `namelessrio/viva-para-servir-equipe` |
 
-- **Conta / Team Vercel**: `danieltenorioramos-1111` (`team_Ggx8jbAVV6eXMSwpRZ1SIFTn`), região das Functions: `gru1` (São Paulo).
+- **Conta / Team Vercel**: `danieltenorioramos-1111` (`team_Ggx8jbAVV6eXMSwpRZ1SIFTn`), região das Functions: `iad1` (co-localizada com o banco Turso `vps2-equipe-db` em `aws-us-east-1` para menor latência).
 - **Integrações já existentes na conta Vercel**: Resend (Free, 3.000 e-mails/mês).
 - **Regra de ouro**: nunca alterar `vivaparaservir.com`, `responsavel.vivaparaservir.com`, HostGator/WordPress, Live to Serve ou `namelessrio.com` sem pedido explícito.
 
@@ -39,8 +39,8 @@
 | `BLOB_READ_WRITE_TOKEN` | Configurada | Criada automaticamente ao vincular `vps2-equipe-files` (`private`, `gru1`) |
 | `VPS_OWNER_EMAIL` | Configurada | `danieltenorioramos@gmail.com` |
 | `VPS_STAFF_AUTH_SECRET` | Configurada | Segredo HMAC aleatório de 64 hex chars (encrypted na Vercel) |
-| `TURSO_DATABASE_URL` | Pendente de conexão | Provisionar Turso (`tursocloud`) no Vercel Marketplace |
-| `TURSO_AUTH_TOKEN` | Pendente de conexão | Provisionar Turso (`tursocloud`) no Vercel Marketplace |
+| `TURSO_DATABASE_URL` | Configurada | Criada automaticamente via Turso Marketplace (`vps2-equipe-db`, Starter gratuito) |
+| `TURSO_AUTH_TOKEN` | Configurada | Criada automaticamente via Turso Marketplace (`vps2-equipe-db`, Starter gratuito) |
 
 ---
 
