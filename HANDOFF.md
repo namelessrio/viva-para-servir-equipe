@@ -77,9 +77,23 @@ node scripts/import-backup.mjs <pasta-extraida-do-backup>
 
 ---
 
-## 6. Próximos passos pendentes
+## 6. Estado atual em produção (validado em 08/12/2026)
 
-1. Provisionar banco **Turso (`tursocloud`)** no Vercel Marketplace vinculado ao projeto `viva-para-servir-equipe` (preenche `TURSO_DATABASE_URL` e `TURSO_AUTH_TOKEN`).
-2. Rodar `scripts/import-backup.mjs` apontando para o backup `vps2-backup-2026-12-08.zip` extraído (importa cadastros, turmas, frequências, pontos, cartas, saúde, 202 fotos e 111 anexos).
-3. Conectar este repositório no GitHub (`namelessrio/viva-para-servir-equipe`) ao projeto Vercel para deploy automático em todo `git push`.
-4. (Opcional, quando aprovado) Configurar domínio `equipe.vivaparaservir.com` no DNS do HostGator apontando para a Vercel e atualizar o link no painel de `vivaparaservir.com`.
+- **URL ativa na Vercel**: https://viva-para-servir-equipe.vercel.app (deploy automático conectado à branch `main` de `namelessrio/viva-para-servir-equipe`).
+- **Dados importados e conferidos em produção**:
+  - 436 participantes, 23 turmas, 801 vínculos, 6.637 frequências, 239 cartas, 407 atendimentos de saúde, 21 voluntários, 184 pontos, 40 registros arquivados e 150 entradas de auditoria no Turso (`vps2-equipe-db`).
+  - 202 fotos de participantes e 111 anexos (PDF/imagem) no **Vercel Blob privado** (`vps2-equipe-files`), validados via `/api/vps2/files` com autenticação.
+- **Sites existentes preservados**: `vivaparaservir.com` (`viva-para-servir-2`) e `responsavel.vivaparaservir.com` (`viva-para-servir-responsaveis`) não foram alterados.
+
+## 7. Como alternar entre Antigravity, Gemini e ChatGPT sem perder o fio
+
+1. **Fonte única de verdade**: todo código fica na branch `main` de `https://github.com/namelessrio/viva-para-servir-equipe`. Qualquer push para `main` publica automaticamente na Vercel.
+2. **Passagem de bastão**: ao terminar uma rodada de alterações em qualquer IA (Antigravity, Gemini ou ChatGPT), atualize a seção de histórico deste `HANDOFF.md` e faça commit/push para `main`.
+3. **Ao trocar de IA**: basta pedir para ela ler o repositório `namelessrio/viva-para-servir-equipe` (ou o `HANDOFF.md`) e puxar o último commit (`git pull`) antes de editar.
+
+## 8. Próximos passos opcionais (quando você quiser)
+
+1. Trocar a visibilidade do repositório `namelessrio/viva-para-servir-equipe` para **Privado** no GitHub (hoje está Público, sem segredos nem dados reais no código).
+2. Alterar a senha inicial da conta `daniel` dentro do próprio aplicativo (ou definir senhas individuais dos voluntários pela aba de Acessos — agora corrigida).
+3. Apontar um subdomínio oficial (ex.: `equipe.vivaparaservir.com`) no DNS do HostGator para a Vercel e atualizar o link no site institucional `vivaparaservir.com`.
+4. Conectar o **Resend** (já instalado na conta Vercel) para envio de cartas/notificações por e-mail.
