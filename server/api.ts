@@ -7,7 +7,7 @@ import {appendPoint,pointCount} from './points';
 import {scheduledClasses,scheduleSource,scheduleNotes,sessions,staff} from './schedule';
 import {runtimeEnv as env} from './runtime-env';
 import {readSessionFromRequest,hashPassword} from './auth';
-import {can,isDirector,ownPerson,personView,projectState,profiles,validDay,canTransition,validateReplacement,csvCell,monday,age,type Actor} from './policy';
+import {can,isDirector,ownPerson,personView,projectState,profiles,validDay,canTransition,letterStage,validateReplacement,csvCell,monday,age,type Actor} from './policy';
 import {demonstration} from './demo';
 import {BR_DEFAULTS,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,nextBrCode,nextVpsCode,normalizeSex} from './br-registrations';
 const db=()=>env.DB!;
@@ -155,7 +155,7 @@ async function state(u:Actor,month=today().slice(0,7)){
  const profileUpdates={rows:activePu,inactive:inactivePu,sourceDate:activePu[0]?.sourceDate||today(),sourceCount:activePu.length,canManage:can(u,'save','profileUpdates'),counts:{total:activePu.length,pending:activePu.filter((x:any)=>x.status==='pending').length,reported:activePu.filter((x:any)=>x.status==='reported').length,completed:activePu.filter((x:any)=>x.status==='completed').length}};
  const participantPendingSummary:Record<string,{hasPending:boolean;letters:number;health:number;profileUpdate:number;gifts:number}>={};
  for(const p of visiblePeople){
-  const lCount=(all.letters||[]).filter((l:any)=>l.personId===p.id&&!['finalizada','revisada','enviado'].includes(String(l.status||'').toLowerCase())).length;
+  const lCount=(all.letters||[]).filter((l:any)=>l.personId===p.id&&letterStage(l.status)==='pendente').length;
   const hCount=(all.health||[]).filter((h:any)=>h.personId===p.id&&String(h.status||'').toLowerCase()!=='concluído'&&String(h.status||'').toLowerCase()!=='concluido').length;
   const puCount=(all.profileUpdates||[]).filter((uItem:any)=>(uItem.personId===p.id||(uItem.code&&(uItem.code===p.codeBr||uItem.code===p.codeVps)))&&uItem.status!=='completed').length;
   const gCount=(all.gifts||[]).filter((g:any)=>g.personId===p.id&&String(g.status||'').toLowerCase()!=='entregue'&&Boolean(String(g.pending||'').trim())).length;
@@ -175,7 +175,7 @@ function exportRows(kind:string,s:any,start='',end='',group=''){
  if(kind==='profileUpdates')return (s.profileUpdates?.rows||[]).map((u:any)=>({Código:u.code,Participante:u.name,Turmas:(u.assignedClassNames||[]).join(', '),Professores:(u.assignedTeacherNames||[]).join(', '),Situação:u.status==='completed'?'Sem pendências (Concluído)':u.status==='reported'?'Informado pelo professor':'Pendente',Revisão:u.reviewStatus||'',Pendências:(u.needs||[]).join(' | '),Motivos_retorno:u.returnReasons||'',Última_foto:u.lastPhotoDate||'',Método_observação:[u.completionMethod,u.comments].filter(Boolean).join(' · '),Concluído_em:u.completedAt||'',Atualizado_em:u.updatedAt||''}));
  if(kind==='health')return s.health.map((h:any)=>({Participante:(names.get(h.personId) as any)?.name,Data:h.day,Profissional:h.professional,Tipo:h.type,Necessidade:h.needs,Encaminhamento:h.referral,Observações:h.notes,Situação:h.status,Retorno:h.nextDay}));
  if(kind==='gifts')return s.gifts.map((g:any)=>({Código:g.giftCode,Participante:(names.get(g.personId) as any)?.name,Descrição:g.description,Situação:g.status,Pendências:g.pending,Prazo:g.due,Data:g.day}));
- if(kind==='letters')return s.letters.filter((l:any)=>(names.get(l.personId) as any)?.status!=='inativo').map((l:any)=>({Carta:letterCode(l),Participante:(names.get(l.personId) as any)?.name,Programa:l.program,Tipo:l.type,Prazo:l.due,Situação:l.status,Texto:l.body}));
+ if(kind==='letters')return s.letters.filter((l:any)=>(names.get(l.personId) as any)?.status!=='inativo').map((l:any)=>{const st=letterStage(l.status);return {Carta:letterCode(l),Participante:(names.get(l.personId) as any)?.name,Código:(names.get(l.personId) as any)?.codeBr||(names.get(l.personId) as any)?.codeVps||'',Programa:l.program,Tipo:l.type,Prazo:l.due,Situação:st==='enviada'?'Enviada':st==='conferida'?'Conferida':'Pendente',Texto:l.body}});
  fail('Exportação indisponível.');
 }
 function parseImport(kind:string,input:any[],people:any[],existing:any[]){
