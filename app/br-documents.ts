@@ -3,6 +3,7 @@ import {
   PPI_QUESTIONS,
   brAddressLine,
   computeBrDerived,
+  resolveHouseholdMembers,
 } from '../server/br-registrations';
 import { authorizationHTML } from './participant-documents';
 import { download } from './spreadsheets';
@@ -246,13 +247,13 @@ export async function downloadBrBeneficiaryFormPdf(reg: Row, today: string) {
   p2.kv('Nome / sobrenome da família', reg.householdName);
 
   p2.section(`5. Moradores da Residência (${d.householdCount} ${d.unborn ? '— criança ainda não nascida' : '— incluindo o beneficiário'})`);
-  const members = Array.isArray(reg.household) ? reg.household.filter((m: Row) => m && (m.name || m.relationship)) : [];
+  const members = resolveHouseholdMembers(reg, today);
   if (d.childAutoAdded) {
     p2.paragraph(`- ${beneficiaryName} | ${d.childAge ?? '—'} anos | Beneficiário(a) inscrito(a) | Código: ${code}`, 8.5, true);
   }
   for (const m of members) {
     const flags = [m.isCaregiver ? 'Cuidador' : '', m.role || ''].filter(Boolean).join(' · ');
-    p2.paragraph(`- ${m.name || 'Sem nome'} | Idade: ${m.age ?? '—'} | Parentesco: ${m.relationship || '—'}${flags ? ' | ' + flags : ''}`, 8.5);
+    p2.paragraph(`- ${m.name || 'Sem nome'} | Idade: ${m.age !== '' && m.age !== undefined ? m.age : '—'} | Parentesco: ${m.relationship || '—'}${flags ? ' | ' + flags : ''}`, 8.5);
   }
   if (!members.length && !d.childAutoAdded) p2.paragraph('Nenhum morador cadastrado ainda.');
 
@@ -349,12 +350,12 @@ export async function downloadBrPpiPdf(reg: Row, today: string) {
   p1.kvRow([['Igreja Parceira', reg.churchName || 'Primeira Igreja Batista em Canapi'], ['FCP', reg.fcpCode || '0665']]);
 
   p1.section(`2. Composição Familiar / Moradores (${d.householdCount} moradores${d.unborn ? ' — criança ainda não nascida' : ' — incluindo beneficiário'})`);
-  const members = Array.isArray(reg.household) ? reg.household.filter((m: Row) => m && (m.name || m.relationship)) : [];
+  const members = resolveHouseholdMembers(reg, today);
   if (d.childAutoAdded) {
     p1.paragraph(`- ${beneficiaryName} | Idade: ${d.childAge ?? '—'} | Beneficiário(a) (contado automaticamente por já ter nascido)`, 8.6, true);
   }
   for (const m of members) {
-    p1.paragraph(`- ${m.name || 'Sem nome'} | Idade: ${m.age ?? '—'} | Parentesco: ${m.relationship || '—'}${m.isCaregiver ? ' | Cuidador' : ''}`, 8.6);
+    p1.paragraph(`- ${m.name || 'Sem nome'} | Idade: ${m.age !== '' && m.age !== undefined ? m.age : '—'} | Parentesco: ${m.relationship || '—'}${m.isCaregiver ? ' | Cuidador' : ''}`, 8.6);
   }
   p1.kv('Confirmei todos os moradores da residência', reg.householdConfirmed || 'Sim');
 

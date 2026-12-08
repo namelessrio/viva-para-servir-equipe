@@ -305,10 +305,95 @@ function householdContainsChild(household: Array<Record<string, any>>, reg: Reco
   });
 }
 
+export function resolveHouseholdMembers(reg: Record<string, any>, today = new Date().toISOString().slice(0, 10)): Array<Record<string, any>> {
+  const raw = Array.isArray(reg.household) ? reg.household : [];
+  const unborn = isChildMarkedUnborn(reg, today);
+  const gIsMother = String(reg.guardianIsMother || 'Sim').toLowerCase() === 'sim';
+  const resolved: Array<Record<string, any>> = [];
+
+  for (const m of raw) {
+    if (!m) continue;
+    const src = String(m.source || '').toLowerCase();
+    if (src === 'child') {
+      if (unborn) continue;
+      const name = String(m.name || reg.name || '').trim();
+      const birth = String(m.birth || reg.birth || '').trim();
+      if (!name && !birth) continue;
+      resolved.push({
+        ...m,
+        source: 'child',
+        name: name || 'Criança inscrita',
+        birth,
+        age: m.age !== '' && m.age !== undefined && m.age !== null ? m.age : birth ? (age(birth, today) ?? '') : '',
+        relationship: m.relationship || 'Criança inscrita',
+        codeBr: m.codeBr || reg.codeBr || '',
+      });
+      continue;
+    }
+    if (src === 'mother') {
+      const name = String(m.name || reg.motherName || '').trim();
+      const birth = String(m.birth || reg.motherBirth || '').trim();
+      if (!name && !String(m.relationship || '').trim()) continue;
+      resolved.push({
+        ...m,
+        source: 'mother',
+        name,
+        birth,
+        age: m.age !== '' && m.age !== undefined && m.age !== null ? m.age : birth ? (age(birth, today) ?? '') : '',
+        relationship: m.relationship || 'Mãe',
+        role: m.role || (gIsMother ? 'Responsável principal' : ''),
+        isCaregiver: m.isCaregiver !== undefined ? !!m.isCaregiver : true,
+      });
+      continue;
+    }
+    if (src === 'father') {
+      const name = String(m.name || reg.fatherName || '').trim();
+      const birth = String(m.birth || reg.fatherBirth || '').trim();
+      if (!name && !String(m.relationship || '').trim()) continue;
+      resolved.push({
+        ...m,
+        source: 'father',
+        name,
+        birth,
+        age: m.age !== '' && m.age !== undefined && m.age !== null ? m.age : birth ? (age(birth, today) ?? '') : '',
+        relationship: m.relationship || 'Pai',
+        isCaregiver: m.isCaregiver !== undefined ? !!m.isCaregiver : true,
+      });
+      continue;
+    }
+    if (src === 'guardian') {
+      const name = String(m.name || reg.guardianName || (gIsMother ? reg.motherName : '') || '').trim();
+      const birth = String(m.birth || reg.guardianBirth || (gIsMother ? reg.motherBirth : '') || '').trim();
+      if (!name && !String(m.relationship || '').trim()) continue;
+      resolved.push({
+        ...m,
+        source: 'guardian',
+        name,
+        birth,
+        age: m.age !== '' && m.age !== undefined && m.age !== null ? m.age : birth ? (age(birth, today) ?? '') : '',
+        relationship: m.relationship || reg.guardianRelationship || (gIsMother ? 'Mãe' : 'Responsável'),
+        role: m.role || 'Responsável principal',
+        isCaregiver: m.isCaregiver !== undefined ? !!m.isCaregiver : true,
+      });
+      continue;
+    }
+    const name = String(m.name || '').trim();
+    const rel = String(m.relationship || '').trim();
+    if (!name && !rel) continue;
+    const birth = String(m.birth || '').trim();
+    resolved.push({
+      ...m,
+      name,
+      birth,
+      age: m.age !== '' && m.age !== undefined && m.age !== null ? m.age : birth ? (age(birth, today) ?? '') : '',
+      relationship: rel,
+    });
+  }
+  return resolved;
+}
+
 export function resolveEffectiveHouseholdCount(reg: Record<string, any>, today: string) {
-  const household = Array.isArray(reg.household)
-    ? reg.household.filter((m) => m && (String(m.name || '').trim() || String(m.relationship || '').trim()))
-    : [];
+  const household = resolveHouseholdMembers(reg, today);
   const unborn = isChildMarkedUnborn(reg, today);
   const hasChildInList = householdContainsChild(household, reg);
   let count = household.length;
@@ -332,10 +417,21 @@ export function resolveEffectiveHouseholdCount(reg: Record<string, any>, today: 
 }
 
 export function resolvePpiAnswers(reg: Record<string, any>, today = new Date().toISOString().slice(0, 10)): Record<string, string> {
-  const answers: Record<string, string> = { ...(reg.ppiAnswers || {}) };
+  const answers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(reg.ppiAnswers || {})) {
+    const clean = String(v || '').trim().toUpperCase();
+    if (clean) answers[k] = clean;
+  }
   const { count } = resolveEffectiveHouseholdCount(reg, today);
   if (!answers['1'] && count > 0) {
     answers['1'] = inferQ1FromHousehold(count);
+  }
+  // Legacy Compassion PPI form defaults 0-point 'A' options (Q2, Q4, Q5, Q9) when the core PPI interview answers (Q3, Q6, Q7, Q8, Q10) are present
+  const hasCoreInterview = ['3', '6', '7', '8', '10'].every((q) => Boolean(answers[q]));
+  if (hasCoreInterview) {
+    for (const q of ['2', '4', '5', '9']) {
+      if (!answers[q]) answers[q] = 'A';
+    }
   }
   return answers;
 }
@@ -441,10 +537,9 @@ function joinList(v: unknown): string {
   return String(v ?? '');
 }
 
-function formatHouseholdText(reg: Record<string, any>): string {
-  const list = Array.isArray(reg.household) ? reg.household : [];
+function formatHouseholdText(reg: Record<string, any>, today = new Date().toISOString().slice(0, 10)): string {
+  const list = resolveHouseholdMembers(reg, today);
   return list
-    .filter((m) => m && (m.name || m.relationship))
     .map((m) => {
       const role = m.role || (m.source === 'guardian' ? 'Responsável principal' : '');
       const caregiver = m.isCaregiver ? 'Cuidador' : '';
@@ -618,7 +713,7 @@ export function brToExcelRow(reg: Record<string, any>, today: string): Record<st
     'Quantidade de moradores': d.householdCount,
     'Total da renda familiar (R$)': d.totalIncome,
     'Renda per capita (R$)': d.perCapita,
-    'Moradores da residência': formatHouseholdText(reg),
+    'Moradores da residência': formatHouseholdText(reg, today),
     'PPI — resposta 1': ppiAns(1),
     'PPI — resposta 2': ppiAns(2),
     'PPI — resposta 3': ppiAns(3),

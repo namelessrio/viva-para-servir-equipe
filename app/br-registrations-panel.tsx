@@ -22,6 +22,7 @@ import {
   PPI_QUESTIONS,
   brToExcelRow,
   computeBrDerived,
+  resolveHouseholdMembers,
 } from '../server/br-registrations';
 import { download, xlsx } from './spreadsheets';
 import {
@@ -190,7 +191,7 @@ export default function BrRegistrationsPanel({
       ...br.defaults,
       minimumWage: r.minimumWage || String(DEFAULT_MINIMUM_WAGE),
       ...r,
-      household: Array.isArray(r.household) ? r.household.map((m: Row) => ({ ...m })) : [],
+      household: resolveHouseholdMembers(r, state.today),
       ppiAnswers: { ...(r.ppiAnswers || {}) },
     });
   }

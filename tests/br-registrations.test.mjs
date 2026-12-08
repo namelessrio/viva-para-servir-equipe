@@ -118,3 +118,30 @@ test('PPI 10-question scoring matches Compassion Brazil weights', () => {
   assert.equal(derived.ppiAnswers['1'], 'C');
   assert.equal(derived.ppiScore, 25);
 });
+
+test('legacy linked household placeholders (child/mother/father) hydrate cleanly and match Excel PPI/perCapita', () => {
+  const derived = br.computeBrDerived(
+    {
+      codeBr: 'BR066500374',
+      name: 'Laryssa Maria Maciel Viana',
+      birth: '2020-03-01',
+      motherName: 'Ivanyssy Maciel De Jesus Viana',
+      fatherName: 'Pedro Ferreira Viana',
+      governmentBenefitAmount: '750',
+      householdNetIncome: '1621',
+      housingPayment: '350',
+      household: [
+        { source: 'child', name: '', relationship: '' },
+        { source: 'mother', name: '', relationship: '' },
+        { source: 'father', name: '', relationship: '' },
+      ],
+      ppiAnswers: { '3': 'B', '4': 'B', '6': 'A', '7': 'B', '8': 'A', '10': 'A' },
+    },
+    '2026-12-08'
+  );
+  assert.equal(derived.householdCount, 3);
+  assert.equal(derived.totalIncome, 2021);
+  assert.equal(derived.perCapita, 673.67);
+  assert.equal(derived.ppiAnswers['1'], 'C');
+  assert.equal(derived.ppiScore, 19);
+});
