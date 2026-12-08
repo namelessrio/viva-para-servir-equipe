@@ -28,3 +28,73 @@
 .logout-btn{margin-top:12px;color:#b42318 !important}
 .linked-people{display:flex;flex-wrap:wrap;gap:6px}
 .person-cell.compact{padding:2px 8px 2px 2px;border-radius:999px;background:#f5f2fb;font-size:13px}
+
+/* Modality chooser cards (Novo participante: BR vs VPS) */
+.modality-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0}
+.modality-card{display:flex;flex-direction:column;gap:8px;text-align:left;padding:18px;border:1.5px solid var(--line);border-radius:14px;background:#fff;transition:border-color .16s,transform .16s,box-shadow .16s}
+.modality-card:hover{border-color:var(--violet);transform:translateY(-2px);box-shadow:0 8px 22px #6743a214}
+.modality-card strong{font-size:16px;color:var(--ink)}
+.modality-card small{font-size:13px;color:var(--muted);line-height:1.45}
+@media(max-width:700px){
+  .modality-grid{grid-template-columns:1fr}
+  .section-head{flex-wrap:wrap}
+  .heading-actions{flex-wrap:wrap;width:100%}
+  .heading-actions .button{flex:1;justify-content:center}
+  .tabs{gap:14px;overflow-x:auto;flex-wrap:nowrap;-webkit-overflow-scrolling:touch;padding-bottom:2px}
+  .tabs button{white-space:nowrap;flex-shrink:0}
+  .table-wrap{-webkit-overflow-scrolling:touch}
+  .theme-toggle{width:34px;height:34px}
+}
+
+/* Dark mode */
+:root[data-theme="dark"]{
+  --violet:#a78bfa;
+  --violet-dark:#8b5cf6;
+  --violet-soft:#251f38;
+  --ink:#eef1f8;
+  --muted:#9da5bc;
+  --line:#272b3d;
+  --bg:#0f121b;
+  --green:#34d399;
+  color-scheme:dark;
+}
+:root[data-theme="dark"] body{background:#0f121b;color:#eef1f8}
+:root[data-theme="dark"] .sidebar,:root[data-theme="dark"] .topbar,:root[data-theme="dark"] .card,:root[data-theme="dark"] .dialog,:root[data-theme="dark"] .modality-card{background:#161a26;border-color:#272b3d;color:#eef1f8}
+:root[data-theme="dark"] .sidebar nav button{color:#a8b0c7}
+:root[data-theme="dark"] .sidebar nav button:hover,:root[data-theme="dark"] .sidebar nav button.active{background:#251f38;color:#c4b5fd}
+:root[data-theme="dark"] .sidebar nav button em,:root[data-theme="dark"] .sidebar nav button b{background:#342654;color:#ddd6fe}
+:root[data-theme="dark"] input,:root[data-theme="dark"] select,:root[data-theme="dark"] textarea,:root[data-theme="dark"] .search,:root[data-theme="dark"] .button{background:#1d2232;border-color:#30364c;color:#eef1f8}
+:root[data-theme="dark"] .button:hover{background:#262c40}
+:root[data-theme="dark"] .button.primary{background:#7c52c9;border-color:#7c52c9;color:#fff}
+:root[data-theme="dark"] .button.primary:hover{background:#6d44b8}
+:root[data-theme="dark"] .button.quiet{background:transparent;border-color:transparent}
+:root[data-theme="dark"] .button.danger{color:#fda4af;border-color:#5b2735}
+:root[data-theme="dark"] th{background:#1b1f2e;color:#aeb6cd;border-color:#272b3d}
+:root[data-theme="dark"] td{color:#c9d0e2;border-color:#222638}
+:root[data-theme="dark"] td>strong,:root[data-theme="dark"] .person-cell strong,:root[data-theme="dark"] .page-heading h1,:root[data-theme="dark"] .dialog>header h2,:root[data-theme="dark"] .record-heading h3,:root[data-theme="dark"] .details-grid dd{color:#eef1f8}
+:root[data-theme="dark"] tbody tr:hover{background:#1c2030}
+:root[data-theme="dark"] .test-banner,:root[data-theme="dark"] .notice,:root[data-theme="dark"] .soft-note,:root[data-theme="dark"] .calendar-edit,:root[data-theme="dark"] .checks,:root[data-theme="dark"] .letter-body,:root[data-theme="dark"] .dropzone{background:#1b1f30;border-color:#2e334a;color:#c4cae0}
+:root[data-theme="dark"] .notice.error,:root[data-theme="dark"] .login-error,:root[data-theme="dark"] .error-list{background:#2c1820;border-color:#5c2836;color:#fda4af}
+:root[data-theme="dark"] .badge{background:#2a2242;color:#c4b5fd}
+:root[data-theme="dark"] .badge.green{background:#14332a;color:#6ee7b7}
+:root[data-theme="dark"] .badge.blue{background:#172b42;color:#7dd3fc}
+:root[data-theme="dark"] .badge.amber{background:#362914;color:#fcd34d}
+:root[data-theme="dark"] .badge.gray{background:#23283a;color:#b2bad0}
+:root[data-theme="dark"] .badge.red{background:#3a1924;color:#fda4af}
+:root[data-theme="dark"] .metric-icon.purple{background:#2a2242;color:#c4b5fd}
+:root[data-theme="dark"] .metric-icon.blue{background:#172b42;color:#7dd3fc}
+:root[data-theme="dark"] .metric-icon.green{background:#14332a;color:#6ee7b7}
+:root[data-theme="dark"] .metric-icon.amber{background:#362914;color:#fcd34d}
+:root[data-theme="dark"] .quick-icon,:root[data-theme="dark"] .class-symbol,:root[data-theme="dark"] .schedule-icon,:root[data-theme="dark"] .avatar,:root[data-theme="dark"] .person-avatar,:root[data-theme="dark"] .large-avatar,:root[data-theme="dark"] .person-cell.compact{background:#26213a;color:#c4b5fd}
+:root[data-theme="dark"] .point-period{background:#1b1f2e;border-color:#2a2f44;color:#c4cae0}
+:root[data-theme="dark"] .point-period.present{background:#14332a;border-color:#1f4f3f;color:#6ee7b7}
+:root[data-theme="dark"] .mark-buttons button{background:#1d2232;border-color:#30364c;color:#a5adc4}
+:root[data-theme="dark"] .mark-buttons .P.selected{background:#14332a;border-color:#23664f;color:#6ee7b7}
+:root[data-theme="dark"] .mark-buttons .F.selected{background:#3a1924;border-color:#743146;color:#fda4af}
+:root[data-theme="dark"] .mark-buttons .JF.selected{background:#362914;border-color:#6d5324;color:#fcd34d}
+:root[data-theme="dark"] .monthly-group th:first-child{background:#161a26}
+:root[data-theme="dark"] .review-notes{background:#262018;border-color:#443722}
+:root[data-theme="dark"] .review-notes h2,:root[data-theme="dark"] .review-notes p{color:#e6c78c}
+:root[data-theme="dark"] .breadcrumbs strong,:root[data-theme="dark"] .day-card>h2,:root[data-theme="dark"] .migration-counts strong{color:#eef1f8}
+:root[data-theme="dark"] .quick-card>button,:root[data-theme="dark"] .class-line,:root[data-theme="dark"] .task-line,:root[data-theme="dark"] .session,:root[data-theme="dark"] .request-card,:root[data-theme="dark"] .notification-line,:root[data-theme="dark"] .archive-line,:root[data-theme="dark"] .contact-person{border-color:#23273a}
+:root[data-theme="dark"] .toast{background:#2a2142;color:#f3f0ff;border:1px solid #493872}

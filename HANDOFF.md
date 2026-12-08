@@ -56,6 +56,13 @@
 5. Atualizado `scripts/import-backup.mjs` para gravar no Vercel Blob privado com `allowOverwrite: true` e salvar o `pathname` limpo em `vps2_files.storage_key`.
 6. Corrigidos `tests/api.test.mjs` e `tests/migration.test.mjs` para mockar `runtimeEnv` em vez de `cloudflare:workers`.
 7. Criado projeto Vercel `viva-para-servir-equipe` (`prj_2HViAxKHuXCDLFdlEm0RITMv9RxH`) + Blob store privado `vps2-equipe-files` (`gru1`) + variáveis `VPS_OWNER_EMAIL` e `VPS_STAFF_AUTH_SECRET`.
+8. Transpostas todas as atualizações até 08/12/2026:
+   - **Inscrições BR** (`app/br-registrations-panel.tsx`, `server/br-registrations.ts`): 14 registros importados (11 pré-cadastros `BR066500368`–`BR066500378`, próximo código automático `BR066500379`), pontuação PPI 1–10 validada 10/10 contra o Excel, exportação Excel 167 colunas (`Relatório VPS`), downloads Ficha/Termo (PDF e Word usando o modelo oficial `term-model.ts` e preenchendo `beneficiário` = participante), botão **Ativar no BR** (trava o código BR definitivamente) e botão **Migrar p/ VPS** (gera código próprio `VPS0665xxxxx` para cadastros arquivados/não aceitos no BR).
+   - **Atualização de pendências** (`app/profile-updates-panel.tsx`): 61 registros importados (22 sem pendências, 3 informados pela equipe, 36 pendentes), checklist por item (foto, peso/altura, escola, favoritos, núcleo familiar), ações rápidas de "Sem pendências" / "Informar feito" / "Reabrir" e exportação Excel.
+   - **Participantes ativos por padrão**: aba Participantes, Dashboard, Turmas, Chamada e Cartas consideram apenas participantes ativos (`363`, ocultando os `73` inativos por padrão com filtro opcional para consulta).
+   - **Modalidade "Atendimento no lar"**: rótulo atualizado na interface no lugar de "Sobrevivência" (preservando compatibilidade interna no banco).
+   - **Novo participante → escolha de modalidade**: leva para Inscrições BR (quando BR / Atendimento no lar) ou formulário padrão VPS (quando VPS).
+   - **Modo escuro (Dark Mode)** persistido em `localStorage` + melhorias de responsividade mobile e remoção de redundâncias.
 
 ---
 

@@ -11,6 +11,7 @@ function hashPassword(password) {
 }
 
 const filesOnly = process.argv.includes('--files-only');
+const extrasOnly = process.argv.includes('--extras-only');
 const backupDir = process.argv.slice(2).find((a) => !a.startsWith('--')) || path.resolve(process.cwd(), '../backup_pkg');
 const dbUrl = process.env.TURSO_DATABASE_URL || 'file:./local-vps2.db';
 const authToken = process.env.TURSO_AUTH_TOKEN;
@@ -79,6 +80,60 @@ const kinds = [
 
 const now = new Date().toISOString();
 const stmts = [];
+const extraStmts = [];
+
+for (const item of state.brRegistrations?.rows || []) {
+  const recordId = item.id || crypto.randomUUID();
+  const version = Number(item.version || 1);
+  const updated = item.updatedAt || item.updated || now;
+  const clean = { ...item, id: recordId };
+  delete clean.version;
+  delete clean.archived;
+  delete clean.derived;
+  extraStmts.push({
+    sql: 'INSERT OR REPLACE INTO vps2_entities(id, kind, data, version, archived, updated) VALUES(?,?,?,?,0,?)',
+    args: [`brRegistrations:${recordId}`, 'brRegistrations', JSON.stringify(clean), version, updated],
+  });
+}
+
+for (const item of state.profileUpdates?.rows || []) {
+  const recordId = item.id || crypto.randomUUID();
+  const version = Number(item.version || 1);
+  const updated = item.updatedAt || item.updated || now;
+  const clean = { ...item, id: recordId };
+  delete clean.version;
+  delete clean.archived;
+  extraStmts.push({
+    sql: 'INSERT OR REPLACE INTO vps2_entities(id, kind, data, version, archived, updated) VALUES(?,?,?,?,0,?)',
+    args: [`profileUpdates:${recordId}`, 'profileUpdates', JSON.stringify(clean), version, updated],
+  });
+}
+
+for (const item of state.rosterChecks || []) {
+  const recordId = item.id || crypto.randomUUID();
+  const version = Number(item.version || 1);
+  const updated = item.updated || now;
+  const clean = { ...item, id: recordId };
+  delete clean.version;
+  delete clean.archived;
+  extraStmts.push({
+    sql: 'INSERT OR REPLACE INTO vps2_entities(id, kind, data, version, archived, updated) VALUES(?,?,?,?,0,?)',
+    args: [`rosterChecks:${recordId}`, 'rosterChecks', JSON.stringify(clean), version, updated],
+  });
+}
+
+if (extrasOnly) {
+  for (let i = 0; i < extraStmts.length; i += 100) {
+    await client.batch(extraStmts.slice(i, i + 100), 'write');
+  }
+  await client.execute({
+    sql: 'INSERT INTO vps2_audit(id, actor, profile, action, resource, record_id, before, after, created) VALUES(?,?,?,?,?,?,?,?,?)',
+    args: [crypto.randomUUID(), 'migration', 'daniel', 'importar inscrições BR e pendências', 'migration', 'extras-2026-12-08', null, JSON.stringify({ brRegistrations: (state.brRegistrations?.rows || []).length, profileUpdates: (state.profileUpdates?.rows || []).length, rosterChecks: (state.rosterChecks || []).length }), now],
+  });
+  console.log(`Imported ${extraStmts.length} extra statements (brRegistrations: ${(state.brRegistrations?.rows || []).length}, profileUpdates: ${(state.profileUpdates?.rows || []).length}, rosterChecks: ${(state.rosterChecks || []).length}).`);
+  process.exit(0);
+}
+stmts.push(...extraStmts);
 
 for (const kind of kinds) {
   const items = Array.isArray(state[kind]) ? state[kind] : [];

@@ -9,6 +9,7 @@ import {runtimeEnv as env} from './runtime-env';
 import {readSessionFromRequest,hashPassword} from './auth';
 import {can,isDirector,ownPerson,personView,projectState,profiles,validDay,canTransition,validateReplacement,csvCell,monday,age,type Actor} from './policy';
 import {demonstration} from './demo';
+import {BR_DEFAULTS,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,nextBrCode,nextVpsCode,normalizeSex} from './br-registrations';
 const db=()=>env.DB!;
 const stamp=()=>new Date().toISOString();
 async function globalRevision(){const r=await db().prepare("SELECT COALESCE((SELECT MAX(rowid) FROM vps2_audit),0) || ':' || CASE WHEN EXISTS(SELECT 1 FROM vps2_settings WHERE id='migration_complete') THEN 'copied' WHEN EXISTS(SELECT 1 FROM vps2_settings WHERE id='migration_manifest') THEN 'copying' ELSE 'none' END AS value").first<any>();return String(r?.value||'0:none')} 
@@ -17,7 +18,7 @@ const str=(v:any,max=500)=>String(v??'').trim().slice(0,max);
 const id=()=>crypto.randomUUID();
 const fail=(message:string,status=400):never=>{throw Object.assign(Error(message),{status})};
 const json=(body:any,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
-const kinds=['people','classes','attendance','letters','gifts','health','sponsors','requests','replacements','notifications','users','enrollments','points','reviews','monthlyPlans','attendanceNotes','sponsorEvents','noProject','staff'];
+const kinds=['people','classes','attendance','letters','gifts','health','sponsors','requests','replacements','notifications','users','enrollments','points','reviews','rosterChecks','profileUpdates','brRegistrations','monthlyPlans','attendanceNotes','sponsorEvents','noProject','staff'];
 export async function rows(kind:string,archived=false){const r=await db().prepare('SELECT data,version,archived FROM vps2_entities WHERE kind=?'+(archived?'':' AND archived=0')).bind(kind).all();return r.results.map((r:any)=>({...JSON.parse(r.data),version:r.version,archived:!!r.archived}))}
 async function get(kind:string,recordId:string){const r:any=await db().prepare('SELECT data,version,archived FROM vps2_entities WHERE id=? AND kind=?').bind(kind+':'+recordId,kind).first();return r?{...JSON.parse(r.data),version:r.version,archived:!!r.archived}:null}
 async function actor(req:Request):Promise<Actor>{
@@ -43,6 +44,7 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
  const b={...previous,...value,id:previous?.id||value.id||id()};if(!can(u,'save',kind))fail('Você não pode alterar este módulo.',403);
  if(kind==='people'){
   b.name=required(b.name,'o nome',150);b.codeBr=str(b.codeBr,30);b.codeVps=str(b.codeVps,30);
+  if(previous?.codeLocked&&previous?.codeBr&&b.codeBr!==previous.codeBr)fail('O código BR já foi ativado e não pode mais ser alterado.');
   if(b.codeBr&&!/^BR0665\d+$/.test(b.codeBr)||b.codeVps&&!/^VPS0665\d+$/.test(b.codeVps))fail('Use códigos BR0665 ou VPS0665 com números, sem espaços.');
   if(!b.codeBr&&!b.codeVps&&!previous?.imported)fail('Informe ao menos um código BR ou VPS.');
   const others=(await rows('people',true)).filter(p=>p.id!==b.id);if(others.some(p=>b.codeBr&&p.codeBr===b.codeBr||b.codeVps&&p.codeVps===b.codeVps))fail('O código já pertence a outro cadastro. Não é permitido duplicar participantes.');
@@ -51,7 +53,7 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
   b.programs=Array.isArray(b.programs)?[...new Set(b.programs.filter((p:string)=>['VPS','BR','Sobrevivência'].includes(p)))]:[];if(!b.programs.length)fail('Escolha ao menos um programa.');if(b.programs.includes('Sobrevivência')&&!b.programs.includes('BR'))b.programs.push('BR');
   const classes=await rows('classes');b.classIds=Array.isArray(b.classIds)?[...new Set(b.classIds)]:[];if(b.classIds.some((c:string)=>!classes.some(g=>g.id===c)))fail('Turma não encontrada.');
   for(const key of ['guardian','mother','father','phone','email','address','notes'])b[key]=str(b[key],key==='notes'?3000:500);
-  b.status=['ativo','inativo','em acompanhamento'].includes(b.status)?b.status:'ativo';b.sponsorshipConsent=['autorizado','pendente','não autorizado'].includes(b.sponsorshipConsent)?b.sponsorshipConsent:'pendente';
+  b.status=['ativo','inativo','em acompanhamento','pré-matrícula'].includes(b.status)?b.status:'ativo';b.sponsorshipConsent=['autorizado','pendente','não autorizado'].includes(b.sponsorshipConsent)?b.sponsorshipConsent:'pendente';
  }
  if(kind==='classes'){
   b.name=required(b.name,'o nome da turma',150);if(!['regular','oficina','lar','regular_jiu'].includes(b.type))fail('Tipo de turma inválido.');
@@ -123,7 +125,32 @@ async function state(u:Actor,month=today().slice(0,7)){
  }
  const migrationReport:any=await db().prepare("SELECT value FROM vps2_settings WHERE id='migration_report'").first();const importing=!!(await db().prepare("SELECT value FROM vps2_settings WHERE id='migration_manifest'").first())&&!(await db().prepare("SELECT value FROM vps2_settings WHERE id='migration_complete'").first());const revision=await globalRevision()+':'+today()+':'+(localHour>=18?'closed':'open');
  if(Array.isArray(projected.users))projected.users=projected.users.map(({passwordHash:_,...rest}:any)=>rest);
- return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),...projected};
+ const visiblePeople=projected.people||[];
+ const activePeople=visiblePeople.filter((p:any)=>p.status!=='inativo');
+ const statuses={ativo:0,inativo:0,'em acompanhamento':0,'pré-matrícula':0};
+ for(const p of visiblePeople){const k=(p.status||'ativo') as keyof typeof statuses;if(k in statuses)statuses[k]++;}
+ const participantTotals={total:activePeople.length,vps:activePeople.filter((p:any)=>p.programs?.includes('VPS')&&!p.programs?.includes('BR')).length,br:activePeople.filter((p:any)=>p.programs?.includes('BR')&&!p.programs?.includes('Sobrevivência')).length,survival:activePeople.filter((p:any)=>p.programs?.includes('Sobrevivência')).length,other:activePeople.filter((p:any)=>!p.programs?.length).length,inactive:statuses.inativo,preEnrollment:{total:statuses['pré-matrícula'],enrolled:visiblePeople.filter((p:any)=>p.status==='pré-matrícula'&&(p.classIds||[]).length>0).length},statuses};
+ const allPeopleMap=new Map<string,any>(all.people.map((p:any)=>[p.id,p]));
+ const allClassMap=new Map<string,any>(all.classes.map((c:any)=>[c.id,c]));
+ const allUserMap=new Map<string,any>(all.users.map((x:any)=>[x.id,x]));
+ const allBrRows=(all.brRegistrations||[]).map((r:any)=>({...r,derived:computeBrDerived(r,today())})).sort((a:any,b:any)=>String(a.codeBr||'ZZZ').localeCompare(String(b.codeBr||'ZZZ'))||String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
+ const realBr=allBrRows.filter((r:any)=>!r.isTest);
+ const brActiveCount=realBr.filter((r:any)=>r.status==='ativo').length;
+ const brPreCount=realBr.filter((r:any)=>(r.status||'pré-cadastro')==='pré-cadastro').length;
+ const brCapacity=30;
+ const brRegistrations=can(u,'view','brRegistrations')?{rows:allBrRows,capacity:brCapacity,active:brActiveCount,remaining:Math.max(0,brCapacity-brActiveCount),preregistrations:brPreCount,nextCodeBr:nextBrCode(all.people,allBrRows),nextCodeVps:nextVpsCode(all.people),canActivate:isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id),defaults:{...BR_DEFAULTS,completedOn:today(),ppiDate:today(),completedBy:u.name,ppiInterviewer:u.name}}:null;
+ const enrichedPu=(all.profileUpdates||[]).map((item:any)=>{
+  const person=allPeopleMap.get(item.personId)||all.people.find((p:any)=>item.code&&(p.codeBr===item.code||p.codeVps===item.code));
+  const classIds=person?.classIds?.length?person.classIds:(item.assignedClassIds||[]);
+  const classObjs=classIds.map((cid:string)=>allClassMap.get(cid)).filter(Boolean);
+  const teacherIds=[...new Set([...classObjs.map((c:any)=>c.teacherId).filter(Boolean),...(item.teacherIds||[])])];
+  const teacherNames=[...new Set([...classObjs.map((c:any)=>c.teacher||(allUserMap.get(c.teacherId)?.name)).filter(Boolean),...(item.assignedTeacherNames||[])])];
+  return {...item,personId:person?.id||item.personId||'',name:person?.name||item.name,code:person?.codeBr||person?.codeVps||item.code||'',personStatus:person?.status||'ativo',assignedClassIds:classIds,assignedClassNames:classObjs.length?classObjs.map((c:any)=>c.name):(item.assignedClassNames||[]),teacherIds,assignedTeacherNames:teacherNames};
+ }).filter((item:any)=>u.role!=='professor'||(item.assignedClassIds||[]).some((cid:string)=>u.groups.includes(cid))||(item.teacherIds||[]).includes(u.id));
+ const activePu=enrichedPu.filter((x:any)=>x.personStatus!=='inativo');
+ const inactivePu=enrichedPu.filter((x:any)=>x.personStatus==='inativo');
+ const profileUpdates={rows:activePu,inactive:inactivePu,sourceDate:activePu[0]?.sourceDate||today(),sourceCount:activePu.length,canManage:can(u,'save','profileUpdates'),counts:{total:activePu.length,pending:activePu.filter((x:any)=>x.status==='pending').length,reported:activePu.filter((x:any)=>x.status==='reported').length,completed:activePu.filter((x:any)=>x.status==='completed').length}};
+ return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),participantTotals,brRegistrations,profileUpdates,...projected};
 }
 function exportRows(kind:string,s:any,start='',end='',group=''){
  const names=new Map(s.people.map((p:any)=>[p.id,p]));
@@ -132,10 +159,12 @@ function exportRows(kind:string,s:any,start='',end='',group=''){
  if(kind==='contacts'&&group&&!s.classes.some((c:any)=>c.id===group))fail('Turma fora do seu acesso.',403);
  if(kind==='contacts')return contactRows(s.people,s.classes,group).map(r=>{const g=r.guardian||'';const mae=r.mother&&r.mother.trim().toLowerCase()!==g.trim().toLowerCase()?r.mother:'';const pai=r.father&&r.father.trim().toLowerCase()!==g.trim().toLowerCase()?r.father:'';return {Participante:r.name,Código:r.code,Responsável:g,Mãe:mae,Pai:pai,Telefone:r.phone||r.rawPhone||'',Turmas:r.classes,Situação:r.status,Conferir_telefone:r.valid?'Não':'Sim'};});
  if(kind==='points')return s.points.filter((p:any)=>(!start||p.day>=start)&&(!end||p.day<=end)).map((p:any)=>({Data:p.day,Voluntário:p.name,Usuário:p.username,Manhã:(p.events||[]).some((e:any)=>e.status==='in'&&e.period==='manhã')?'P':'—',Tarde:(p.events||[]).some((e:any)=>e.status==='in'&&e.period==='tarde')?'P':'—',Turnos:pointCount(p),Eventos:JSON.stringify(p.events||[])}));
- if(kind==='people'){const seen=new Set<string>();const classMap=new Map<string,string>(s.classes.map((c:any)=>[c.id,c.name]));return s.people.filter((p:any)=>{const key=p.id||[p.codeBr,p.codeVps,p.name].filter(Boolean).join(':');if(seen.has(key))return false;seen.add(key);return true;}).map((p:any)=>{const codigo=[p.codeBr,p.codeVps].filter(Boolean).join(' / ');const turmas=[...new Set((p.classIds||[]).map((cid:string)=>classMap.get(cid)||cid).filter(Boolean))].join(', ');const programas=[...new Set(p.programs||[])].join(' | ');const idade=age(p.birth,s.today);return {Código:codigo,Nome:p.name,Nascimento:p.birth||'',Idade:idade!==null?idade:'',Sexo:p.sex||'',Programas:programas,Turmas:turmas,Responsável:p.guardian||p.mother||p.father||'',Telefone:p.phone||'',Endereço:p.address||'',Situação:p.status||''};});}
+ if(kind==='people'){const seen=new Set<string>();const classMap=new Map<string,string>(s.classes.map((c:any)=>[c.id,c.name]));return s.people.filter((p:any)=>p.status!=='inativo').filter((p:any)=>{const key=p.id||[p.codeBr,p.codeVps,p.name].filter(Boolean).join(':');if(seen.has(key))return false;seen.add(key);return true;}).map((p:any)=>{const codigo=[p.codeBr,p.codeVps].filter(Boolean).join(' / ');const turmas=[...new Set((p.classIds||[]).map((cid:string)=>classMap.get(cid)||cid).filter(Boolean))].join(', ');const programas=[...new Set((p.programs||[]).map((pr:string)=>pr==='Sobrevivência'?'Atendimento no lar':pr))].join(' | ');const idade=age(p.birth,s.today);return {Código:codigo,Nome:p.name,Nascimento:p.birth||'',Idade:idade!==null?idade:'',Sexo:p.sex||'',Programas:programas,Turmas:turmas,Responsável:p.guardian||p.mother||p.father||'',Telefone:p.phone||'',Endereço:p.address||'',Situação:p.status||''};});}
+ if(kind==='brRegistrations')return (s.brRegistrations?.rows||[]).filter((r:any)=>!r.isTest).map((r:any)=>brToExcelRow(r,s.today));
+ if(kind==='profileUpdates')return (s.profileUpdates?.rows||[]).map((u:any)=>({Código:u.code,Participante:u.name,Turmas:(u.assignedClassNames||[]).join(', '),Professores:(u.assignedTeacherNames||[]).join(', '),Situação:u.status==='completed'?'Sem pendências (Concluído)':u.status==='reported'?'Informado pelo professor':'Pendente',Revisão:u.reviewStatus||'',Pendências:(u.needs||[]).join(' | '),Motivos_retorno:u.returnReasons||'',Última_foto:u.lastPhotoDate||'',Método_observação:[u.completionMethod,u.comments].filter(Boolean).join(' · '),Concluído_em:u.completedAt||'',Atualizado_em:u.updatedAt||''}));
  if(kind==='health')return s.health.map((h:any)=>({Participante:(names.get(h.personId) as any)?.name,Data:h.day,Profissional:h.professional,Tipo:h.type,Necessidade:h.needs,Encaminhamento:h.referral,Observações:h.notes,Situação:h.status,Retorno:h.nextDay}));
  if(kind==='gifts')return s.gifts.map((g:any)=>({Código:g.giftCode,Participante:(names.get(g.personId) as any)?.name,Descrição:g.description,Situação:g.status,Pendências:g.pending,Prazo:g.due,Data:g.day}));
- if(kind==='letters')return s.letters.map((l:any)=>({Carta:letterCode(l),Participante:(names.get(l.personId) as any)?.name,Programa:l.program,Tipo:l.type,Prazo:l.due,Situação:l.status,Texto:l.body}));
+ if(kind==='letters')return s.letters.filter((l:any)=>(names.get(l.personId) as any)?.status!=='inativo').map((l:any)=>({Carta:letterCode(l),Participante:(names.get(l.personId) as any)?.name,Programa:l.program,Tipo:l.type,Prazo:l.due,Situação:l.status,Texto:l.body}));
  fail('Exportação indisponível.');
 }
 function parseImport(kind:string,input:any[],people:any[],existing:any[]){
@@ -265,6 +294,111 @@ export async function handle(req:Request){try{
   if(b.action==='importPreview')return json({revision,plan:checked.map(x=>({line:x.line,label:x.label,code:x.code,operation:x.operation,details:kind==='letters'?{carta:x.data.letterCode,tipo:x.data.type,situacao:x.data.status,prazo:x.data.due}:kind==='gifts'?{presente:x.data.giftCode,situacao:x.data.status,pendencias:x.data.pending,prazo:x.data.due,campos:JSON.stringify(x.data.legacyFields)}:kind==='health'?{data:x.data.day,profissional:x.data.professional,tipo:x.data.type,necessidade:x.data.needs,encaminhamento:x.data.referral,observacoes:x.data.notes,situacao:x.data.status,retorno:x.data.nextDay}:null})),errors:result.errors});
   if(result.errors.length||b.confirm!==true)fail('Corrija os problemas e confirme a prévia antes de importar.');let applied=0;
   try{for(const item of checked){await write(u,kind,item.data,existing.find(x=>x.id===item.data.id),'importar planilha');applied++}}catch(e:any){return json({error:e.message,applied,total:checked.length,partial:applied>0},e.status||409)}if(kind==='attendance')await syncCompensation(u,checked.map(x=>x.data.personId));return json({ok:true,applied});
+ }
+ if(b.action==='saveBrRegistration'){
+  if(!can(u,'save','brRegistrations'))fail('Você não pode editar inscrições BR.',403);
+  const input=b.data||{};const old=input.id?await get('brRegistrations',input.id):null;
+  if(old?.archived)fail('Inscrição arquivada.',409);
+  const allPeople=await rows('people',true),allRegs=await rows('brRegistrations',true);
+  const locked=!!old?.codeLocked||old?.status==='ativo';
+  let codeBr=str(input.codeBr??old?.codeBr,30).toUpperCase();
+  if(locked&&old?.codeBr&&codeBr!==old.codeBr)fail('O código BR já foi ativado e não pode mais ser alterado.');
+  if(!codeBr&&!input.isTest&&!old?.isTest)codeBr=nextBrCode(allPeople,allRegs);
+  if(codeBr&&!input.isTest&&!old?.isTest&&!/^BR0665\d+$/.test(codeBr))fail('Use o formato BR0665 seguido de números (ex.: BR066500379).');
+  if(codeBr&&!input.isTest&&!old?.isTest){
+   const dupReg=allRegs.find(r=>r.id!==old?.id&&!r.isTest&&r.codeBr===codeBr);
+   const dupPerson=allPeople.find(p=>p.codeBr===codeBr&&p.id!==old?.linkedPersonId);
+   if(dupReg||dupPerson)fail('Este código BR já está em uso. Gere ou informe o próximo código disponível.');
+  }
+  const at=stamp();
+  const next={...BR_DEFAULTS,...old,...input,id:old?.id||id(),codeBr,status:old?.status||'pré-cadastro',codeLocked:locked,createdAt:old?.createdAt||at,updatedAt:at,updatedBy:u.id,completedBy:str(input.completedBy??old?.completedBy??u.name,150),completedOn:str(input.completedOn??old?.completedOn??today(),10)};
+  delete next.derived;
+  return json({ok:true,record:await write(u,'brRegistrations',next,old,old?'atualizar inscrição BR':'criar inscrição BR')});
+ }
+ if(b.action==='activateBrRegistration'){
+  if(!(isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id)))fail('Somente direção ou gestão pode ativar inscrições BR.',403);
+  const reg=await get('brRegistrations',str(b.id,100));if(!reg||reg.archived)fail('Inscrição BR não encontrada.',404);
+  if(reg.isTest)fail('Registros de teste não podem ser ativados como participantes.');
+  if(reg.status==='ativo'&&reg.linkedPersonId)fail('Esta inscrição já foi ativada.',409);
+  if(reg.status==='migrado_vps')fail('Esta inscrição já foi migrada para o VPS.',409);
+  const childName=required(reg.name,'o nome da criança na inscrição antes de ativar',150);
+  const allPeople=await rows('people',true),allRegs=await rows('brRegistrations',true),classes=await rows('classes');
+  const codeBr=str(reg.codeBr,30).toUpperCase()||nextBrCode(allPeople,allRegs);
+  if(!/^BR0665\d+$/.test(codeBr))fail('Código BR inválido para ativação.');
+  const classIds=Array.isArray(b.classIds)?[...new Set(b.classIds.filter((cid:string)=>classes.some(c=>c.id===cid)))]:[];
+  const existingPerson=allPeople.find(p=>p.codeBr===codeBr||p.id===codeBr);
+  const at=stamp();
+  const guardianIsMother=String(reg.guardianIsMother||'Sim').toLowerCase()==='sim';
+  const personPayload={...(existingPerson||{}),id:existingPerson?.id||codeBr,name:childName,codeBr,codeLocked:true,codeVps:existingPerson?.codeVps||'',birth:str(reg.birth,10),sex:normalizeSex(reg.sex),programs:determineBrPrograms(reg,today()),classIds:classIds.length?classIds:(existingPerson?.classIds||[]),status:'ativo',guardian:str(reg.guardianName||(guardianIsMother?reg.motherName:''),200),mother:str(reg.motherName,200),father:str(reg.fatherName,200),phone:str(reg.guardianPhone||reg.motherPhone||reg.fatherPhone,100),email:str(reg.contactEmail,254),address:brAddressLine(reg),sus:str(reg.sus,60),sponsorshipConsent:'autorizado',notes:str([existingPerson?.notes,reg.generalComments,reg.observations].filter(Boolean).join('\n'),3000),brRegistrationId:reg.id,activatedAt:at,activatedBy:u.id};
+  delete personPayload.version;delete personPayload.archived;
+  const updatedReg={...reg,codeBr,codeLocked:true,status:'ativo',linkedPersonId:personPayload.id,activatedAt:at,activatedBy:u.id,updatedAt:at,updatedBy:u.id};
+  delete updatedReg.version;delete updatedReg.archived;delete updatedReg.derived;
+  const stmts:any[]=[];
+  if(existingPerson)stmts.push(db().prepare('UPDATE vps2_entities SET data=?,version=version+1,archived=0,updated=? WHERE id=?').bind(JSON.stringify(personPayload),at,'people:'+personPayload.id));
+  else stmts.push(db().prepare('INSERT INTO vps2_entities(id,kind,data,version,archived,updated) VALUES(?,?,?,1,0,?)').bind('people:'+personPayload.id,'people',JSON.stringify(personPayload),at));
+  stmts.push(db().prepare('UPDATE vps2_entities SET data=?,version=version+1,archived=0,updated=? WHERE id=? AND version=?').bind(JSON.stringify(updatedReg),at,'brRegistrations:'+reg.id,reg.version));
+  for(const cid of classIds){const linkId=id();stmts.push(db().prepare('INSERT INTO vps2_entities(id,kind,data,version,archived,updated) VALUES(?,?,?,1,0,?)').bind('enrollments:'+linkId,'enrollments',JSON.stringify({id:linkId,personId:personPayload.id,groupId:cid,status:'ativo',startedAt:at,changeReason:'Ativação de inscrição BR'}),at))}
+  stmts.push(auditStatement(u,'ativar inscrição BR','brRegistrations',reg.id,reg,updatedReg,false));
+  const res=await db().batch(stmts);if(!res[1].meta.changes)fail('A inscrição mudou em outra tela. Recarregue antes de ativar.',409);
+  return json({ok:true,person:personPayload,registration:updatedReg});
+ }
+ if(b.action==='migrateBrToVps'){
+  if(!(isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id)))fail('Somente direção ou gestão pode migrar inscrições para o VPS.',403);
+  const reg=await get('brRegistrations',str(b.id,100));if(!reg)fail('Inscrição não encontrada.',404);
+  if(reg.isTest)fail('Registros de teste não podem ser migrados.');
+  if(reg.status==='ativo')fail('Inscrição já ativa no BR. Não pode ser migrada como não aceita.',409);
+  if(reg.status==='migrado_vps'&&reg.linkedPersonId)fail('Esta inscrição já foi migrada para o VPS.',409);
+  const childName=required(reg.name,'o nome da criança antes de migrar para o VPS',150);
+  const allPeople=await rows('people',true),classes=await rows('classes');
+  const codeVps=nextVpsCode(allPeople);
+  const classIds=Array.isArray(b.classIds)?[...new Set(b.classIds.filter((cid:string)=>classes.some(c=>c.id===cid)))]:[];
+  const at=stamp(),personId=codeVps;
+  const guardianIsMother=String(reg.guardianIsMother||'Sim').toLowerCase()==='sim';
+  const personPayload={id:personId,name:childName,codeBr:'',codeVps,birth:str(reg.birth,10),sex:normalizeSex(reg.sex),programs:['VPS'],classIds,status:'ativo',guardian:str(reg.guardianName||(guardianIsMother?reg.motherName:''),200),mother:str(reg.motherName,200),father:str(reg.fatherName,200),phone:str(reg.guardianPhone||reg.motherPhone||reg.fatherPhone,100),email:str(reg.contactEmail,254),address:brAddressLine(reg),sus:str(reg.sus,60),sponsorshipConsent:'pendente',notes:str(['Migrado de pré-cadastro BR ('+(reg.codeBr||'sem código')+') para o programa próprio VPS.',str(b.reason,500),reg.generalComments,reg.observations].filter(Boolean).join('\n'),3000),migratedFromBrId:reg.id,migratedAt:at,migratedBy:u.id};
+  const updatedReg={...reg,status:'migrado_vps',linkedPersonId:personId,migratedCodeVps:codeVps,migrationReason:str(b.reason,1000),migratedAt:at,migratedBy:u.id,updatedAt:at,updatedBy:u.id};
+  delete updatedReg.version;delete updatedReg.archived;delete updatedReg.derived;
+  const stmts:any[]=[
+   db().prepare('INSERT INTO vps2_entities(id,kind,data,version,archived,updated) VALUES(?,?,?,1,0,?)').bind('people:'+personId,'people',JSON.stringify(personPayload),at),
+   db().prepare('UPDATE vps2_entities SET data=?,version=version+1,archived=0,updated=? WHERE id=? AND version=?').bind(JSON.stringify(updatedReg),at,'brRegistrations:'+reg.id,reg.version),
+   auditStatement(u,'migrar inscrição BR para VPS','brRegistrations',reg.id,reg,updatedReg,false)
+  ];
+  for(const cid of classIds){const linkId=id();stmts.push(db().prepare('INSERT INTO vps2_entities(id,kind,data,version,archived,updated) VALUES(?,?,?,1,0,?)').bind('enrollments:'+linkId,'enrollments',JSON.stringify({id:linkId,personId,groupId:cid,status:'ativo',startedAt:at,changeReason:'Migração de pré-cadastro BR para VPS'}),at))}
+  const res=await db().batch(stmts);if(!res[1].meta.changes)fail('A inscrição mudou em outra tela. Recarregue antes de migrar.',409);
+  return json({ok:true,person:personPayload,registration:updatedReg});
+ }
+ if(b.action==='archiveBrRegistration'){
+  if(!(isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id)))fail('Ação não autorizada.',403);
+  const reg=await get('brRegistrations',str(b.id,100));if(!reg)fail('Inscrição não encontrada.',404);
+  if(reg.status==='ativo')fail('Inscrição já ativada no BR não pode ser marcada como não aceita.',409);
+  const nextStatus=b.restore?'pré-cadastro':'arquivado';
+  const at=stamp();
+  const next={...reg,status:nextStatus,archiveReason:b.restore?'':str(b.reason||'Não aceito / arquivado para migração ao VPS',1000),updatedAt:at,updatedBy:u.id};
+  delete next.derived;
+  return json({ok:true,record:await write(u,'brRegistrations',next,reg,b.restore?'reabrir inscrição BR':'arquivar inscrição BR')});
+ }
+ if(b.action==='saveProfileUpdate'){
+  const old=await get('profileUpdates',str(b.id,100));if(!old||old.archived)fail('Pendência não encontrada.',404);
+  const person=old.personId?await get('people',old.personId):null;
+  if(u.role==='professor'&&(!person||!ownPerson(u,person)))fail('Participante fora das suas turmas.',403);
+  const canManage=can(u,'save','profileUpdates');
+  if(!canManage&&u.role!=='professor')fail('Você não pode alterar pendências.',403);
+  let nextStatus=str(b.status||old.status,30);
+  if(!['pending','reported','completed'].includes(nextStatus))fail('Situação de pendência inválida.');
+  if(!canManage&&nextStatus==='completed')nextStatus='reported';
+  const at=stamp();
+  const doneItems=Array.isArray(b.doneItems)?[...new Set(b.doneItems.map((x:any)=>str(x,150)).filter(Boolean))]:(old.doneItems||[]);
+  const needs=Array.isArray(b.needs)&&canManage?[...new Set(b.needs.map((x:any)=>str(x,150)).filter(Boolean))]:(old.needs||[]);
+  const next={...old,version:b.version??old.version,status:nextStatus,needs,doneItems,comments:str(b.comments??old.comments,3000),completionMethod:str(b.completionMethod??old.completionMethod??(nextStatus==='completed'?'conferência da direção':nextStatus==='reported'?'informado pela equipe':''),200),completedAt:nextStatus==='completed'?(old.completedAt||at):'',updatedAt:at,updatedBy:u.id,completionEvidence:nextStatus==='completed'?{complete:true,done:needs.length?needs:doneItems,open:[],reviewedAt:at,reviewedBy:u.id}:old.completionEvidence};
+  return json({ok:true,record:await write(u,'profileUpdates',next,old,nextStatus==='completed'?'concluir atualização cadastral':nextStatus==='reported'?'informar atualização concluída':'atualizar pendência cadastral')});
+ }
+ if(b.action==='createProfileUpdate'){
+  if(!can(u,'save','profileUpdates'))fail('Somente direção, gestão ou acompanhamento pode registrar pendências.',403);
+  const p=await get('people',required(b.personId,'o participante',100));if(!p||p.archived)fail('Participante não encontrado.',404);
+  const needs=Array.isArray(b.needs)?[...new Set(b.needs.map((x:any)=>str(x,150)).filter(Boolean))]:[];
+  if(!needs.length)fail('Selecione ao menos um item pendente (foto, peso/altura, escolaridade, etc.).');
+  const at=stamp();
+  const next={id:id(),personId:p.id,code:p.codeBr||p.codeVps||'',name:p.name,reviewStatus:str(b.reviewStatus||'Returned to FCP',80),lastPhotoDate:str(b.lastPhotoDate,20),returnReasons:str(b.returnReasons,500),comments:str(b.comments,3000),sourceDate:today(),status:'pending',needs,doneItems:[],completedAt:'',updatedAt:at,updatedBy:u.id,completionEvidence:null,completionMethod:''};
+  return json({ok:true,record:await write(u,'profileUpdates',next,null,'registrar pendência cadastral')});
  }
  if(b.action==='prepareEmail'){
   if(!can(u,'save','letters'))fail('Ação não autorizada.',403);return json({error:'O envio externo ainda não está conectado neste ambiente. A carta continua preservada em sua situação atual; use o documento gerado para validar o fluxo.'},409);
