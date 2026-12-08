@@ -1,0 +1,85 @@
+# HANDOFF — VPS 2.0 Administração (`viva-para-servir-equipe`)
+
+> **Arquivo de continuidade entre Antigravity, Gemini e ChatGPT.**
+> Sempre que uma IA concluir alterações, atualize este arquivo e faça `git push` para a branch `main` no GitHub para que a próxima IA parta exatamente de onde a anterior parou.
+
+---
+
+## 1. Visão geral do ecossistema Viva para Servir
+
+| Projeto Vercel | Domínio | Papel | Repositório GitHub |
+| --- | --- | --- | --- |
+| `viva-para-servir-2` (`prj_inFbtXyW6gC8nmVaSmDzNRCn7wWl`) | `vivaparaservir.com`, `www.vivaparaservir.com` | Site institucional (26 páginas PT/EN) | `namelessrio/viva-para-servir-2` |
+| `viva-para-servir-responsaveis` (`prj_lZioB2zoYoQfxqCcHH7v0BBoQMXK`) | `responsavel.vivaparaservir.com` | Portal dos responsáveis | `namelessrio/viva-para-servir-2` |
+| `viva-para-servir-equipe` (`prj_2HViAxKHuXCDLFdlEm0RITMv9RxH`) | `viva-para-servir-equipe.vercel.app` (e futuro subdomínio ex.: `equipe.vivaparaservir.com`) | **VPS 2.0 — Administração (este projeto)** | `namelessrio/viva-para-servir-equipe` |
+
+- **Conta / Team Vercel**: `danieltenorioramos-1111` (`team_Ggx8jbAVV6eXMSwpRZ1SIFTn`), região das Functions: `gru1` (São Paulo).
+- **Integrações já existentes na conta Vercel**: Resend (Free, 3.000 e-mails/mês).
+- **Regra de ouro**: nunca alterar `vivaparaservir.com`, `responsavel.vivaparaservir.com`, HostGator/WordPress, Live to Serve ou `namelessrio.com` sem pedido explícito.
+
+---
+
+## 2. Arquitetura 100% Vercel (migração do ChatGPT Sites / Cloudflare)
+
+- **Framework**: Next.js 16 (App Router) + React 19 + TypeScript.
+- **Banco de dados**: SQLite remoto via `@libsql/client` (**Turso / libSQL** via Vercel Marketplace), preservando 100% do esquema D1/SQLite (`vps2_entities`, `vps2_audit`, `vps2_files`, `vps2_settings`, `vps2_legacy`, `vps2_migration_parts`), sem reescrever SQL.
+  - Em desenvolvimento local/testes sem `TURSO_DATABASE_URL`, usa `file:./local-vps2.db`.
+  - Em produção na Vercel (`process.env.VERCEL`), exige `TURSO_DATABASE_URL` e `TURSO_AUTH_TOKEN` para evitar falha silenciosa no filesystem somente-leitura.
+- **Armazenamento de fotos e anexos**: **Vercel Blob privado** (`store_wcgxpFF5uh9kyaGN`, nome `vps2-equipe-files`, região `gru1`, `access: 'private'`).
+  - Lido e gravado por `server/runtime-env.ts` com `@vercel/blob@^2.9.0` (`put` / `get` / `del` usando `access: 'private'`).
+  - Todos os arquivos passam pelo endpoint autenticado `/api/vps2/files`, garantindo que fotos, cartas e documentos de saúde respeitem as permissões de cada perfil.
+- **Autenticação**: cookie HttpOnly assinado com HMAC-SHA256 (`vps2_session`) via `/api/vps2/auth` e senhas com `scrypt` (`server/auth.ts`). Proteção SSO da Vercel desativada neste projeto para que a equipe entre direto pela tela de login do VPS 2.0.
+
+---
+
+## 3. Variáveis de ambiente necessárias na Vercel (`viva-para-servir-equipe`)
+
+| Variável | Status | Origem |
+| --- | --- | --- |
+| `BLOB_READ_WRITE_TOKEN` | Configurada | Criada automaticamente ao vincular `vps2-equipe-files` (`private`, `gru1`) |
+| `VPS_OWNER_EMAIL` | Configurada | `danieltenorioramos@gmail.com` |
+| `VPS_STAFF_AUTH_SECRET` | Configurada | Segredo HMAC aleatório de 64 hex chars (encrypted na Vercel) |
+| `TURSO_DATABASE_URL` | Pendente de conexão | Provisionar Turso (`tursocloud`) no Vercel Marketplace |
+| `TURSO_AUTH_TOKEN` | Pendente de conexão | Provisionar Turso (`tursocloud`) no Vercel Marketplace |
+
+---
+
+## 4. O que já foi corrigido nesta etapa (08/12/2026)
+
+1. Removidos todos os resquícios de Cloudflare/ChatGPT Sites (`wrangler`, `vinext`, `vite`, `@cloudflare/*`, `miniflare`, `app/chatgpt-auth.ts`, `lib/connector*`, `scripts/vite`, `scripts/sites-env.*`, etc.).
+2. Atualizado `@vercel/blob` para `^2.9.0` e `@libsql/client` para `^0.18.0`; adicionado `esbuild` em `devDependencies` para os testes automatizados; configurado `serverExternalPackages: ["@libsql/client"]` em `next.config.ts`.
+3. Reescrito `server/runtime-env.ts`:
+   - Converte linhas do `@libsql/client` para objetos puros idênticos ao D1 (sem índices numéricos nem `length`).
+   - Usa Vercel Blob **privado** (`access: 'private'`) por `pathname` ou URL completa, eliminando a dependência quebrada de `BLOB_STORE_URL`.
+   - Protege `ensureSchema()` contra promessas rejeitadas em cache e expõe `VPS_MIGRATION_MANIFEST_SHA`.
+4. Corrigido bug em `server/api.ts` (`action === 'user'`): agora preserva e salva `passwordHash` quando a direção define nova senha para um voluntário, sem retornar o hash na resposta JSON.
+5. Atualizado `scripts/import-backup.mjs` para gravar no Vercel Blob privado com `allowOverwrite: true` e salvar o `pathname` limpo em `vps2_files.storage_key`.
+6. Corrigidos `tests/api.test.mjs` e `tests/migration.test.mjs` para mockar `runtimeEnv` em vez de `cloudflare:workers`.
+7. Criado projeto Vercel `viva-para-servir-equipe` (`prj_2HViAxKHuXCDLFdlEm0RITMv9RxH`) + Blob store privado `vps2-equipe-files` (`gru1`) + variáveis `VPS_OWNER_EMAIL` e `VPS_STAFF_AUTH_SECRET`.
+
+---
+
+## 5. Comandos de validação e importação
+
+```bash
+npm install
+npx tsc --noEmit
+npm test
+npm run build
+```
+
+Importação do backup completo (`vps2-backup-2026-12-08.zip`, com 202 fotos, 111 anexos, `vps2_state_2026-12-08.json` e `vps2_archives_2026-12-08.json`):
+
+```bash
+# Com TURSO_DATABASE_URL, TURSO_AUTH_TOKEN e BLOB_READ_WRITE_TOKEN no ambiente:
+node scripts/import-backup.mjs <pasta-extraida-do-backup>
+```
+
+---
+
+## 6. Próximos passos pendentes
+
+1. Provisionar banco **Turso (`tursocloud`)** no Vercel Marketplace vinculado ao projeto `viva-para-servir-equipe` (preenche `TURSO_DATABASE_URL` e `TURSO_AUTH_TOKEN`).
+2. Rodar `scripts/import-backup.mjs` apontando para o backup `vps2-backup-2026-12-08.zip` extraído (importa cadastros, turmas, frequências, pontos, cartas, saúde, 202 fotos e 111 anexos).
+3. Conectar este repositório no GitHub (`namelessrio/viva-para-servir-equipe`) ao projeto Vercel para deploy automático em todo `git push`.
+4. (Opcional, quando aprovado) Configurar domínio `equipe.vivaparaservir.com` no DNS do HostGator apontando para a Vercel e atualizar o link no painel de `vivaparaservir.com`.

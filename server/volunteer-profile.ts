@@ -1,0 +1,3 @@
+export function validCPF(value:string){const n=value.replace(/\D/g,'');if(n.length!==11||/^(\d)\1+$/.test(n))return false;for(let length=9;length<=10;length++){let sum=0;for(let i=0;i<length;i++)sum+=Number(n[i])*(length+1-i);const digit=(sum*10)%11%10;if(digit!==Number(n[length]))return false}return true}
+export function completeProfile(p:any){return !!p?.name?.trim().includes(' ')&&/^\d{4}-\d{2}-\d{2}$/.test(p.birth||'')&&!!p.email&&String(p.phone||'').replace(/\D/g,'').length>=10&&validCPF(String(p.cpf||''))&&!!p.profileCompletedAt}
+export function letterCode(l:any){return l.letterCode||'CARTA-'+(({'Primeiro contato':'PC','Relacionamento':'RL','Agradecimento':'AG','Outros':'OT'} as any)[l.type]||'OT')+'-'+String(l.id).replace(/[^A-Za-z0-9]/g,'').toUpperCase()}

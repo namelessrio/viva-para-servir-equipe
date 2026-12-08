@@ -1,0 +1,326 @@
+{
+  "file": "Horário VPS.xlsx",
+  "sheet": "Horário",
+  "sha256": "7eed3414fdb34a6b604c0237dccd2c4e72aa58d3a47f5ed3d9e49fcf1d3240a4",
+  "received": "2026-11-19",
+  "cells": [
+    {
+      "cell": "A1",
+      "text": "HORÁRIO"
+    },
+    {
+      "cell": "A3",
+      "text": "VIVA PARA SERVIR"
+    },
+    {
+      "cell": "A5",
+      "text": "Turno"
+    },
+    {
+      "cell": "B5",
+      "text": "Segunda-feira"
+    },
+    {
+      "cell": "C5",
+      "text": "Terça-feira"
+    },
+    {
+      "cell": "D5",
+      "text": "Quarta-feira"
+    },
+    {
+      "cell": "E5",
+      "text": "Quinta-feira"
+    },
+    {
+      "cell": "F5",
+      "text": "Sexta-feira"
+    },
+    {
+      "cell": "G5",
+      "text": "Sábado"
+    },
+    {
+      "cell": "H5",
+      "text": "Domingo"
+    },
+    {
+      "cell": "A7",
+      "text": "Matutino\nInício: 8h\n\nFutebol: 6h30"
+    },
+    {
+      "cell": "B7",
+      "text": "—"
+    },
+    {
+      "cell": "C7",
+      "text": "—"
+    },
+    {
+      "cell": "E7",
+      "text": "8H - OFICINA DE INFORMÁTICA\nJORGE"
+    },
+    {
+      "cell": "F7",
+      "text": "8H - Nalvinha (A) e (B)\nSala normal"
+    },
+    {
+      "cell": "G7",
+      "text": "6h30\nFUTEBOL\nF, G e H\nDANIEL"
+    },
+    {
+      "cell": "H7",
+      "text": "Todas as turmas\nEBD"
+    },
+    {
+      "cell": "F10",
+      "text": "8H - OFICINA DE MÚSICA\nDANIEL"
+    },
+    {
+      "cell": "G11",
+      "text": "8h • A e B — Nalvinha e Vitória\nSala normal"
+    },
+    {
+      "cell": "F14",
+      "text": "8H - OFICINA DE MÚSICA\nDANIEL"
+    },
+    {
+      "cell": "G15",
+      "text": "8h • C — Natália\nSala normal"
+    },
+    {
+      "cell": "A19",
+      "text": "Vespertino\nInício: 14h"
+    },
+    {
+      "cell": "B19",
+      "text": "—"
+    },
+    {
+      "cell": "C19",
+      "text": "—"
+    },
+    {
+      "cell": "D19",
+      "text": "14H - C — Natália\nSala normal"
+    },
+    {
+      "cell": "E19",
+      "text": "14H - F — Vitória\nSala normal"
+    },
+    {
+      "cell": "F19",
+      "text": "14h - OFICINA DE LETRAMENTO\nCeliane"
+    },
+    {
+      "cell": "G19",
+      "text": "14H - D — Nana\nSala normal"
+    },
+    {
+      "cell": "H19",
+      "text": "—"
+    },
+    {
+      "cell": "D22",
+      "text": "14H - D — Nana (JJ) - JAILSON"
+    },
+    {
+      "cell": "F22",
+      "text": "14h - OFICINA DE MÚSICA\nDANIEL"
+    },
+    {
+      "cell": "G22",
+      "text": "14H - E — Janini\nSala normal"
+    },
+    {
+      "cell": "E24",
+      "text": "14H - G — Janini\nSala normal"
+    },
+    {
+      "cell": "D25",
+      "text": "14H - E — Janine (JJ) - JAILSON\n"
+    },
+    {
+      "cell": "F25",
+      "text": "15:30h -OFICINA DE INGLÊS\nDANIEL"
+    },
+    {
+      "cell": "G25",
+      "text": "14h • F e G\nJiu-Jitsu\nNETO"
+    },
+    {
+      "cell": "D28",
+      "text": "14h - OFICINA DE LETRAMENTO\nCeliane"
+    },
+    {
+      "cell": "G28",
+      "text": "15h • H\nJiu-Jitsu\nCAUÊ"
+    },
+    {
+      "cell": "E29",
+      "text": "14H - H — Nana\nSala normal"
+    },
+    {
+      "cell": "G31",
+      "text": "—"
+    },
+    {
+      "cell": "A34",
+      "text": "NOTURNO"
+    },
+    {
+      "cell": "C34",
+      "text": "18H - INGLÊS - DANIEL\n(ADOLESCENTES E JOVENS)"
+    },
+    {
+      "cell": "D34",
+      "text": "18h - JIU-JITSU - ALBENIS\n(ADOLESCENTES E JOVENS)"
+    },
+    {
+      "cell": "D41",
+      "text": "PESSOAL DO DIA"
+    },
+    {
+      "cell": "D43",
+      "text": "Quarta-feira"
+    },
+    {
+      "cell": "E43",
+      "text": "Quinta-feira"
+    },
+    {
+      "cell": "F43",
+      "text": "Sexta-feira"
+    },
+    {
+      "cell": "G43",
+      "text": "Sábado"
+    },
+    {
+      "cell": "D45",
+      "text": "ESCRITÓRIO - VALÉRIA E JONATHAS"
+    },
+    {
+      "cell": "E45",
+      "text": "ESCRITÓRIO - VALÉRIA E DOJE"
+    },
+    {
+      "cell": "F45",
+      "text": "ESCRITÓRIO - JONATHAS, VALÉRIA E DOJE"
+    },
+    {
+      "cell": "G45",
+      "text": "ESCRITÓRIO - VALÉRIA E DOJE"
+    },
+    {
+      "cell": "D46",
+      "text": "PORTARIA "
+    },
+    {
+      "cell": "E46",
+      "text": "PORTARIA "
+    },
+    {
+      "cell": "F46",
+      "text": "PORTARIA "
+    },
+    {
+      "cell": "G46",
+      "text": "PORTARIA "
+    },
+    {
+      "cell": "D47",
+      "text": "COZINHA - DAIZE"
+    },
+    {
+      "cell": "E47",
+      "text": "COZINHA - DAIZE E Damiana"
+    },
+    {
+      "cell": "F47",
+      "text": "COZINHA - DAIZE E Damiana"
+    },
+    {
+      "cell": "G47",
+      "text": "COZINHA - DAIZE E Damiana"
+    },
+    {
+      "cell": "D48",
+      "text": "LIMPEZA TARDE  - Silmaria"
+    },
+    {
+      "cell": "E48",
+      "text": "LIMPEZA TARDE - Silmaria"
+    },
+    {
+      "cell": "F48",
+      "text": "LIMPEZA MANHÃ - Silmaria"
+    },
+    {
+      "cell": "G48",
+      "text": "LIMPEZA MANHÃ - Silmaria"
+    },
+    {
+      "cell": "F49",
+      "text": "LIMPEZA TARDE - Silamaria"
+    },
+    {
+      "cell": "G49",
+      "text": "LIMPEZA TARDE - Silamaria"
+    }
+  ],
+  "merges": [
+    "F22:F24",
+    "E5:E6",
+    "E43:E44",
+    "G43:G44",
+    "A3:H4",
+    "C34:C39",
+    "C7:C18",
+    "F25:F28",
+    "D34:D39",
+    "D25:D27",
+    "G7:G10",
+    "F5:F6",
+    "B7:B18",
+    "G22:G24",
+    "E7:E9",
+    "G31:G33",
+    "G25:G27",
+    "D19:D21",
+    "D41:G42",
+    "F19:F21",
+    "B19:B33",
+    "G15:G18",
+    "F29:F33",
+    "A5:A6",
+    "D22:D24",
+    "G5:G6",
+    "D31:D33",
+    "D43:D44",
+    "F43:F44",
+    "F7:F9",
+    "A7:A18",
+    "F10:F13",
+    "E24:E28",
+    "A1:H2",
+    "H19:H33",
+    "B5:B6",
+    "D7:D18",
+    "D5:D6",
+    "H5:H6",
+    "F14:F17",
+    "E29:E33",
+    "E10:E12",
+    "A34:A39",
+    "A19:A33",
+    "G28:G30",
+    "G19:G21",
+    "C19:C33",
+    "E19:E23",
+    "H7:H18",
+    "G11:G14",
+    "D28:D30",
+    "C5:C6"
+  ]
+}

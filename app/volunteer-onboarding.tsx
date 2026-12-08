@@ -1,0 +1,6 @@
+'use client';
+import {useState} from 'react';
+export default function VolunteerOnboarding({profile,save,busy}:{profile:any;save:(data:any)=>Promise<any>;busy:boolean}){
+ const [data,setData]=useState({...profile});
+ return <main className="initial"><section className="card" style={{maxWidth:650,width:'100%',textAlign:'left'}}><img src="/vps-logo.png" alt="Viva para Servir" width="90" height="90"/><h1>Complete seu cadastro</h1><p>Precisamos dos seus dados para o cadastro de voluntários. Eles ficam disponíveis para você e para Daniel.</p><form onSubmit={async e=>{e.preventDefault();await save(data)}}><div className="form-grid">{[['name','Nome completo','text'],['birth','Data de nascimento','date'],['email','E-mail da conta autorizada','email'],['phone','Telefone com DDD','tel'],['cpf','CPF','text']].map(([key,label,type])=><label className="field" key={key}><span>{label}</span><input type={type} required value={data[key]||''} readOnly={key==='email'} maxLength={key==='cpf'?14:150} onChange={e=>setData({...data,[key]:e.target.value})}/></label>)}</div><div className="modal-actions"><button className="button primary" disabled={busy}>{busy?'Salvando…':'Salvar e continuar'}</button></div></form></section></main>
+}

@@ -1,0 +1,64 @@
+export const profiles=[
+ {id:'daniel',name:'Daniel',role:'diretor',email:'',groups:[]},
+ {id:'doje',name:'Doje',role:'gestao',email:'doje@example.invalid',groups:[]},
+ {id:'valeria',name:'Valéria',role:'gestao',email:'valeria@example.invalid',groups:[]},
+ {id:'jonathas',name:'Jonathas',role:'gestao',email:'jonathas@example.invalid',groups:[]},
+ {id:'martins',name:'Martins',role:'gestao',email:'martins@example.invalid',groups:[]},
+ {id:'bia',name:'Bia',role:'acompanhamento',email:'bia@example.invalid',groups:[]},
+ {id:'professor',name:'Professor de teste',role:'professor',email:'professor@example.invalid',groups:['F','ingles-ter']},
+ {id:'marilene',name:'Marilene · teste',role:'professor',email:'marilene@example.invalid',groups:['lar']}
+];
+export type Actor={id:string;name:string;role:string;groups:string[];identity:string;owner:boolean;active?:boolean;email?:string;username?:string};
+export const isDirector=(u:Actor)=>u.role==='diretor'&&u.id==='daniel';
+export function can(u:Actor,action:string,kind=''):boolean{
+ if(isDirector(u))return true;
+ const key=u.username||u.id;
+ if(kind==='calendar')return ['doje','jonathas'].includes(key)&&['view','save'].includes(action);
+ if(kind==='contacts')return action==='view'&&can(u,'view','people')||action==='export'&&can(u,'export','attendance');
+ if(kind==='staff')return false;
+ if(kind==='points')return action==='view'||action==='save'&&!['daniel','marcio','bia'].includes(key); 
+ if(u.role==='consulta'&&!['valeria','doje','jonathas'].includes(key))return action==='view'&&['people','classes','attendance','reports'].includes(kind);
+ if(u.role==='professor'&&kind==='requests')return ['view','request'].includes(action);
+ if(u.role==='professor')return action==='view'&&['people','classes','attendance','letters','reports'].includes(kind)||action==='save'&&['attendance','letters'].includes(kind)||action==='export'&&kind==='attendance';
+ if(action==='users'||action==='audit'||action==='approve'||action==='setup'||action==='restore')return false;
+ if(action==='export')return kind==='attendance'?(['gestao','acompanhamento','professor'].includes(u.role)||['doje','valeria','bia','jonathas'].includes(key)):key!=='jonathas'&&['doje','valeria','martins','bia'].includes(key)&&can(u,'view',kind);
+ if(kind==='gifts')return ['doje','valeria','bia'].includes(key)&&['view','save','import','export'].includes(action);
+ if(kind==='health')return ['doje','valeria','jonathas'].includes(key)&&['view','save','import','request'].includes(action);
+ if(kind==='sponsors')return ['doje','valeria','bia'].includes(key)&&['view','save','request'].includes(action);
+ if(kind==='letters')return ['doje','valeria','jonathas','bia'].includes(key)||u.role==='professor'&&['view','save'].includes(action);
+ if(kind==='requests')return ['gestao','acompanhamento'].includes(u.role)&&['view','request'].includes(action);
+ if(kind==='notifications')return action==='view';
+ if(action==='view')return ['people','classes','attendance','reports'].includes(kind);
+ if(kind==='attendance')return (['gestao','acompanhamento','professor'].includes(u.role)||['doje','valeria','bia','jonathas'].includes(key))&&['save','replace','import'].includes(action);
+ if(kind==='people')return ['doje','valeria','jonathas','martins','bia'].includes(key)&&['save','import','request'].includes(action);
+ if(kind==='classes')return ['doje','valeria','martins'].includes(key)&&['save','request'].includes(action);
+ if(action==='import')return ['gestao','acompanhamento'].includes(u.role)&&can(u,'save',kind);
+ return false;
+}
+export function ownPerson(u:Actor,p:any){return u.role!=='professor'||p.classIds?.some((id:string)=>u.groups.includes(id))}
+export function personView(u:Actor,p:any){
+ const base={id:p.id,name:p.name,codeBr:p.codeBr,codeVps:p.codeVps,birth:p.birth,sex:p.sex,programs:p.programs,classIds:p.classIds,status:p.status,version:p.version,demo:p.demo,hasPhoto:p.hasPhoto,guardian:p.guardian,mother:p.mother,father:p.father,phone:p.phone};
+ return u.role==='professor'?base:{...p};
+}
+export function projectState(u:Actor,all:any){
+ const people=all.people.filter((p:any)=>ownPerson(u,p));const ids=new Set(people.map((p:any)=>p.id));
+ const result:any={points:(all.points||[]).filter((r:any)=>isDirector(u)||r.userId===u.id||r.username===(u.username||u.id)),enrollments:(all.enrollments||[]).filter((r:any)=>ids.has(r.personId)&&(u.role!=='professor'||u.groups.includes(r.groupId))),reviews:isDirector(u)?all.reviews||[]:[],monthlyPlans:(all.monthlyPlans||[]).filter((r:any)=>u.role!=='professor'||u.groups.includes(r.groupId)),noProject:(all.noProject||[]).filter((r:any)=>u.role!=='professor'||r.groupId==='all'||u.groups.includes(r.groupId)),attendanceNotes:(all.attendanceNotes||[]).filter((r:any)=>ids.has(r.personId)&&(u.role!=='professor'||u.groups.includes(r.groupId))),sponsorEvents:can(u,'view','sponsors')?all.sponsorEvents||[]:[],people:people.map((p:any)=>personView(u,p)),classes:all.classes.filter((c:any)=>u.role!=='professor'||u.groups.includes(c.id)),attendance:all.attendance.filter((a:any)=>ids.has(a.personId)&&(u.role!=='professor'||u.groups.includes(a.classId))),replacements:all.replacements.filter((r:any)=>ids.has(r.personId)),letters:can(u,'view','letters')?all.letters.filter((r:any)=>ids.has(r.personId)):[],gifts:can(u,'view','gifts')?all.gifts||[]:[],health:can(u,'view','health')?all.health:[],sponsors:can(u,'view','sponsors')?all.sponsors:[],requests:can(u,'view','requests')?all.requests.filter((r:any)=>isDirector(u)||r.requestedBy===u.id):[],notifications:all.notifications.filter((r:any)=>isDirector(u)||r.profile===u.id),users:isDirector(u)?all.users:[],audit:isDirector(u)?all.audit:[]};
+ if(u.role==='professor')result.letters=result.letters.map((r:any)=>({id:r.id,personId:r.personId,program:r.program,type:r.type,status:r.status,due:r.due,body:r.body,letterCode:r.letterCode,version:r.version}));
+ return result;
+}
+export function age(birth:string,day:string){if(!/^\d{4}-\d{2}-\d{2}$/.test(birth||''))return null;const date=new Date(birth+'T12:00:00Z');if(!Number.isFinite(+date)||date.toISOString().slice(0,10)!==birth||birth>day)return null;return +day.slice(0,4)-date.getUTCFullYear()-(day.slice(5)<birth.slice(5)?1:0)}
+export function validDay(day:string){return /^\d{4}-\d{2}-\d{2}$/.test(day||'')&&Number.isFinite(Date.parse(day+'T12:00:00Z'))&&new Date(day+'T12:00:00Z').toISOString().slice(0,10)===day}
+export function canTransition(u:Actor,previous:string,next:string){if(next==='enviado')return previous==='enviado'&&u.role!=='professor';if(u.role==='professor')return (previous==='produzida'&&next==='produzida')||['pendente','em produção','devolvida'].includes(previous)&&['em produção','produzida'].includes(next);return ['pendente','em produção','produzida','recebida','em revisão','revisada','devolvida','finalizada'].includes(next)}
+export function monday(day:string){const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));return d.toISOString().slice(0,10)}
+export function closedWeek(day:string,today:string){const d=new Date(monday(day)+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+7);return d.toISOString().slice(0,10)<=today}
+export function validateReplacement(rows:any[],classes:any[],replacements:any[],regularId:string,sourceId:string,today:string){
+ const regular=rows.find(a=>a.id===regularId),source=rows.find(a=>a.id===sourceId);
+ if(!regular||!source||regular.personId!==source.personId)throw Error('Selecione registros do mesmo participante.');
+ if(regular.status!=='F'||source.status!=='P')throw Error('A reposição exige uma falta e uma presença.');
+ if(classes.find(c=>c.id===regular.classId)?.type!=='regular'||!['oficina','regular_jiu'].includes(classes.find(c=>c.id===source.classId)?.type))throw Error('Use falta do regular e presença de oficina ou jiu-jitsu do regular.');
+ if(!closedWeek(regular.day,today)||!closedWeek(source.day,today))throw Error('Aguarde o fechamento das semanas envolvidas.');
+ if(regular.day.slice(0,7)!==source.day.slice(0,7))throw Error('A reposição deve ocorrer no mesmo mês.');
+ if(replacements.some(r=>r.regularId===regularId||r.sourceId===sourceId))throw Error('Uma falta ou presença já está vinculada a outra reposição.');
+ return {personId:regular.personId,regularId,sourceId,sameWeek:monday(regular.day)===monday(source.day)};
+}
+export function csvCell(v:any){const s=String(v??'');return '"'+(/^[=+@\-\t\r]/.test(s)?"'":'')+s.replaceAll('"','""')+'"'}

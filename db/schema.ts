@@ -1,0 +1,7 @@
+import {sqliteTable,text,integer,index,uniqueIndex} from 'drizzle-orm/sqlite-core';
+export const entities=sqliteTable('vps2_entities',{id:text('id').primaryKey(),kind:text('kind').notNull(),data:text('data').notNull(),version:integer('version').notNull().default(1),archived:integer('archived').notNull().default(0),updated:text('updated').notNull()},t=>[index('vps2_kind').on(t.kind)]);
+export const audit=sqliteTable('vps2_audit',{id:text('id').primaryKey(),actor:text('actor').notNull(),profile:text('profile').notNull(),action:text('action').notNull(),resource:text('resource').notNull(),recordId:text('record_id').notNull(),before:text('before'),after:text('after'),created:text('created').notNull()},t=>[index('vps2_audit_created').on(t.created)]);
+export const files=sqliteTable('vps2_files',{id:text('id').primaryKey(),kind:text('kind').notNull(),recordId:text('record_id').notNull(),name:text('name').notNull(),mime:text('mime').notNull(),size:integer('size').notNull(),storageKey:text('storage_key').notNull(),actor:text('actor').notNull(),created:text('created').notNull()});
+export const settings=sqliteTable('vps2_settings',{id:text('id').primaryKey(),value:text('value').notNull()});
+export const legacyRows=sqliteTable('vps2_legacy',{id:text('id').primaryKey(),kind:text('kind').notNull(),data:text('data').notNull(),snapshot:text('snapshot').notNull()});
+export const migrationParts=sqliteTable('vps2_migration_parts',{id:text('id').primaryKey(),sha256:text('sha256').notNull(),created:text('created').notNull()});
