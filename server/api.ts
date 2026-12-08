@@ -133,7 +133,10 @@ async function state(u:Actor,month=today().slice(0,7)){
  const allPeopleMap=new Map<string,any>(all.people.map((p:any)=>[p.id,p]));
  const allClassMap=new Map<string,any>(all.classes.map((c:any)=>[c.id,c]));
  const allUserMap=new Map<string,any>(all.users.map((x:any)=>[x.id,x]));
- const allBrRows=(all.brRegistrations||[]).map((r:any)=>({...r,derived:computeBrDerived(r,today())})).sort((a:any,b:any)=>String(a.codeBr||'ZZZ').localeCompare(String(b.codeBr||'ZZZ'))||String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
+ const allBrRows=(all.brRegistrations||[])
+  .filter((r:any)=>r.isTest||/^BR0665\d+$/i.test(String(r.codeBr||'').trim()))
+  .map((r:any)=>({...r,derived:computeBrDerived(r,today())}))
+  .sort((a:any,b:any)=>String(a.codeBr||'ZZZ').localeCompare(String(b.codeBr||'ZZZ'))||String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
  const realBr=allBrRows.filter((r:any)=>!r.isTest);
  const brActiveCount=realBr.filter((r:any)=>r.status==='ativo').length;
  const brPreCount=realBr.filter((r:any)=>(r.status||'pré-cadastro')==='pré-cadastro').length;

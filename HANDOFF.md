@@ -70,8 +70,8 @@
      - **Formulário do Beneficiário** — 6 páginas (`Formulario-Beneficiario-{código}.pdf`)
      - **PPI Preenchido** — 3 páginas (`PPI-{código}.pdf`)
      - **Termos de Cessão e Consentimento** — 4 páginas (`Termos-Cessao-Consentimento-{código}.pdf`, preservando o texto integral oficial de `app/term-model.ts` na página 1).
-   - **Importação inteligente no cadastro** (`app/br-smart-import.ts` + `tesseract.js`): lê imagens (OCR em português no navegador), texto colado (WhatsApp/anotações) ou Excel/CSV, identifica pessoas, endereço e dados extras, pergunta interativamente quem é cada pessoa (`Beneficiário`, `Mãe (e responsável principal)`, `Mãe`, `Responsável principal`, `Pai`, `Morador`, `Ignorar`) e distribui em 1 clique para os campos do formulário e moradores, listando o que ainda falta preencher.
-   - **Testes automatizados**: 31/31 testes passando (incluindo `tests/br-registrations.test.mjs`).
+   - **Importação inteligente por arrastar e soltar** (`app/br-smart-import.ts` + `app/api/vps2/ocr/route.ts`): áreas dedicadas por documento (**Documento da Criança/Beneficiário**, **Documento da Mãe/Responsável**, **Comprovante de Residência**, **Pai** e **Outro Morador**), aceitando imagens e PDFs, com leitura principal por **IA Visão** via Vercel AI Gateway (`google/gemini-2.5-flash` / fallback `openai/gpt-4o-mini` usando OIDC) e fallback automático para OCR local com pré-processamento de contraste (`tesseract.js`). Também arquivados os 2 rascunhos vazios sem `codeBr` e aplicado filtro para exibir apenas cadastros BR com código válido.
+   - **Testes automatizados**: 32/32 testes passando (incluindo `tests/br-registrations.test.mjs`).
 
 ---
 
