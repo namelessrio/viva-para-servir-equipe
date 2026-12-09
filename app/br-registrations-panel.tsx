@@ -30,12 +30,9 @@ import {
   downloadBrTermsPdf,
 } from './br-documents';
 import {
-  applySlotExtractionToForm,
   applySmartImportToForm,
   extractFromSpreadsheetFile,
   extractFromText,
-  parseBrazilianTextForSlot,
-  type DocSlot,
   type PersonRoleTarget,
   type SmartImportBundle,
 } from './br-smart-import';
@@ -119,20 +116,12 @@ export default function BrRegistrationsPanel({
   const [formTab, setFormTab] = useState('id');
   const [activating, setActivating] = useState<{ mode: 'br' | 'vps'; reg: Row; classIds: string[]; reason: string } | null>(null);
 
-  // Text guide states inside modal
-  const [slotTexts, setSlotTexts] = useState<Record<'beneficiary' | 'mother_guardian' | 'residence' | 'father' | 'household', string>>({
-    beneficiary: '',
-    mother_guardian: '',
-    residence: '',
-    father: '',
-    household: '',
-  });
+  // Single text-guide state inside modal
   const [pasteText, setPasteText] = useState('');
   const [importBundle, setImportBundle] = useState<SmartImportBundle | null>(null);
   const [importFeedback, setImportFeedback] = useState('');
 
   function resetImportState() {
-    setSlotTexts({ beneficiary: '', mother_guardian: '', residence: '', father: '', household: '' });
     setPasteText('');
     setImportBundle(null);
     setImportFeedback('');
@@ -240,62 +229,17 @@ export default function BrRegistrationsPanel({
     };
   }
 
-  function applySlotTextsToForm(goToId = true) {
-    if (!editing) return;
-    let currentEditing = editing;
-    const allApplied: string[] = [];
-    let lastMissing: string[] = [];
-    const guardianIsMother = String(currentEditing.guardianIsMother || 'Sim').toLowerCase() !== 'não';
-
-    const order: Array<'beneficiary' | 'mother_guardian' | 'residence' | 'father' | 'household'> = [
-      'beneficiary',
-      'mother_guardian',
-      'residence',
-      'father',
-      'household',
-    ];
-    for (const slot of order) {
-      const txt = slotTexts[slot]?.trim();
-      if (!txt) continue;
-      const parsed = parseBrazilianTextForSlot(txt, slot);
-      const res = applySlotExtractionToForm(currentEditing, slot, parsed, { guardianIsMother });
-      currentEditing = res.next;
-      allApplied.push(...res.appliedFields);
-      lastMissing = res.missingCore;
-    }
-
-    const uniqueApplied = [...new Set(allApplied)];
-    if (!uniqueApplied.length) {
-      setImportFeedback('Cole ou arraste algum texto em uma das caixas antes de aplicar.');
-      return;
-    }
-    setEditing(currentEditing);
-    setImportFeedback(
-      `Preenchidos pelo texto guia: ${uniqueApplied.join(', ')}.` +
-        (lastMissing.length ? ` Ainda falta completar: ${lastMissing.join(', ')}.` : ' Dados principais preenchidos!')
-    );
-    if (goToId) setFormTab('id');
-  }
-
-  function handleSlotTextDrop(slot: 'beneficiary' | 'mother_guardian' | 'residence' | 'father' | 'household', e: React.DragEvent<HTMLTextAreaElement>) {
+  function handleSingleTextDrop(e: React.DragEvent<HTMLTextAreaElement>) {
     const droppedText = e.dataTransfer.getData('text/plain');
     if (droppedText) {
       e.preventDefault();
-      setSlotTexts((prev) => ({
-        ...prev,
-        [slot]: prev[slot] ? `${prev[slot]}\n${droppedText}` : droppedText,
-      }));
+      setPasteText((prev) => (prev ? `${prev}\n${droppedText}` : droppedText));
       return;
     }
     const f = e.dataTransfer.files?.[0];
     if (f && (/text\//i.test(f.type) || /\.(txt|csv)$/i.test(f.name))) {
       e.preventDefault();
-      f.text().then((txt) => {
-        setSlotTexts((prev) => ({
-          ...prev,
-          [slot]: prev[slot] ? `${prev[slot]}\n${txt}` : txt,
-        }));
-      });
+      f.text().then((txt) => setPasteText((prev) => (prev ? `${prev}\n${txt}` : txt)));
     }
   }
 
@@ -363,7 +307,41 @@ export default function BrRegistrationsPanel({
   }
 
   const editDerived = editing ? computeBrDerived(editing, state.today) : null;
-  const setField = (k: string, v: any) => setEditing((prev) => (prev ? { ...prev, [k]: v } : prev));
+  const setField = (k: string, v: any) =>
+    setEditing((prev) => {
+      if (!prev) return prev;
+      const next: Row = { ...prev, [k]: v };
+      const gIsMother = String(next.guardianIsMother || 'Sim').toLowerCase() !== 'não';
+      // Zero rework: keep Mother -> Guardian synced when Mother is the primary guardian
+      if (k === 'guardianIsMother' && v === 'Sim') {
+        next.guardianName = next.motherName || next.guardianName || '';
+        next.guardianBirth = next.motherBirth || next.guardianBirth || '';
+        next.guardianCpf = next.motherCpf || next.guardianCpf || '';
+        next.guardianPhone = next.motherPhone || next.guardianPhone || '';
+        next.guardianRelationship = 'Mãe';
+      } else if (gIsMother) {
+        if (k === 'motherName') next.guardianName = v;
+        if (k === 'motherBirth') next.guardianBirth = v;
+        if (k === 'motherCpf') next.guardianCpf = v;
+        if (k === 'motherPhone') next.guardianPhone = v;
+      }
+      // Keep linked household rows synced automatically when editing child/mother/father
+      if (['name', 'birth', 'motherName', 'motherBirth', 'fatherName', 'fatherBirth'].includes(k) && Array.isArray(next.household)) {
+        next.household = next.household.map((m: Row) => {
+          if (m.source === 'child' && (k === 'name' || k === 'birth')) {
+            return { ...m, name: next.name || m.name, birth: next.birth || m.birth };
+          }
+          if ((m.source === 'mother' || (gIsMother && m.source === 'guardian')) && (k === 'motherName' || k === 'motherBirth')) {
+            return { ...m, name: next.motherName || m.name, birth: next.motherBirth || m.birth };
+          }
+          if (m.source === 'father' && (k === 'fatherName' || k === 'fatherBirth')) {
+            return { ...m, name: next.fatherName || m.name, birth: next.fatherBirth || m.birth };
+          }
+          return m;
+        });
+      }
+      return next;
+    });
 
   return (
     <>
@@ -707,180 +685,47 @@ export default function BrRegistrationsPanel({
               {formTab === 'import' && (
                 <div>
                   <p className="notice" style={{ marginBottom: 14 }}>
-                    <Sparkles size={18} /> <strong>Cole ou arraste o texto</strong> de cada bloco abaixo (beneficiário, responsável/documento, endereço e demais moradores). Ao clicar em <strong>Preencher formulário</strong>, o sistema distribui tudo automaticamente para guiar o restante da inscrição.
+                    <Sparkles size={18} /> <strong>Opcional:</strong> cole ou arraste abaixo um único texto com os dados da família (beneficiário, mãe/responsável, documentos, endereço, pai, moradores) para preencher o formulário automaticamente — ou clique em <strong>Pular e digitar manualmente</strong>.
                   </p>
 
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-                      gap: 12,
-                      marginBottom: 14,
-                    }}
-                  >
-                    <div
-                      style={{
-                        border: '1px solid var(--line)',
-                        borderRadius: 12,
-                        padding: 12,
-                        background: 'var(--panel)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8,
-                      }}
-                    >
-                      <strong style={{ fontSize: 14 }}>1. Beneficiário (Criança)</strong>
-                      <small className="muted">Nome completo, nascimento, gênero e Cartão SUS</small>
-                      <textarea
-                        rows={4}
-                        value={slotTexts.beneficiary}
-                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, beneficiary: e.target.value }))}
-                        onDrop={(e) => handleSlotTextDrop('beneficiary', e)}
-                        placeholder={'Cole ou arraste o texto aqui...\nEx.: Maria Clara da Silva\n12/05/2021 · Feminino\nSUS: 708001234567890'}
-                      />
-                      {(editing.name || editing.birth || editing.sus) && (
-                        <small style={{ color: 'var(--ok, #1b7f4b)' }}>
-                          Atual: {[editing.name, editing.birth ? fmtDate(editing.birth) : '', editing.sus ? `SUS ${editing.sus}` : ''].filter(Boolean).join(' · ')}
-                        </small>
-                      )}
-                    </div>
-
-                    <div
-                      style={{
-                        border: '1px solid var(--line)',
-                        borderRadius: 12,
-                        padding: 12,
-                        background: 'var(--panel)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8,
-                      }}
-                    >
-                      <strong style={{ fontSize: 14 }}>2. Mãe / Responsável e Documento</strong>
-                      <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-                        <input
-                          type="checkbox"
-                          checked={String(editing.guardianIsMother || 'Sim').toLowerCase() !== 'não'}
-                          onChange={(e) => setField('guardianIsMother', e.target.checked ? 'Sim' : 'Não')}
-                        />
-                        <span>A mãe é a responsável principal</span>
-                      </label>
-                      <textarea
-                        rows={4}
-                        value={slotTexts.mother_guardian}
-                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, mother_guardian: e.target.value }))}
-                        onDrop={(e) => handleSlotTextDrop('mother_guardian', e)}
-                        placeholder={'Cole ou arraste o texto aqui...\nEx.: Ana Paula da Silva\nNasc: 10/03/1992 · CPF 123.456.789-00\nRG 1234567 SSP/AL · (82) 98123-4567'}
-                      />
-                      {(editing.motherName || editing.guardianName || editing.motherCpf) && (
-                        <small style={{ color: 'var(--ok, #1b7f4b)' }}>
-                          Atual:{' '}
-                          {[
-                            editing.guardianIsMother === 'Não' ? editing.guardianName : editing.motherName,
-                            editing.guardianIsMother === 'Não' ? editing.guardianCpf : editing.motherCpf,
-                            editing.guardianRg ? `RG ${editing.guardianRg}${editing.guardianRgIssuer ? ' ' + editing.guardianRgIssuer : ''}` : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </small>
-                      )}
-                    </div>
-
-                    <div
-                      style={{
-                        border: '1px solid var(--line)',
-                        borderRadius: 12,
-                        padding: 12,
-                        background: 'var(--panel)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 8,
-                      }}
-                    >
-                      <strong style={{ fontSize: 14 }}>3. Endereço</strong>
-                      <small className="muted">Rua, sítio/povoado, número, bairro, cidade, estado e CEP</small>
-                      <textarea
-                        rows={4}
-                        value={slotTexts.residence}
-                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, residence: e.target.value }))}
-                        onDrop={(e) => handleSlotTextDrop('residence', e)}
-                        placeholder={'Cole ou arraste o texto aqui...\nEx.: Rua São José, nº 45, Centro\nCanapi - AL · CEP 57530-000'}
-                      />
-                      {(editing.street || editing.city) && (
-                        <small style={{ color: 'var(--ok, #1b7f4b)' }}>
-                          Atual: {[editing.street, editing.addressNumber ? `nº ${editing.addressNumber}` : '', editing.city, editing.zip].filter(Boolean).join(', ')}
-                        </small>
-                      )}
-                    </div>
-                  </div>
-
-                  <div
-                    style={{
-                      display: 'grid',
-                      gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-                      gap: 12,
-                      marginBottom: 14,
-                    }}
-                  >
-                    <div
-                      style={{
-                        border: '1px dashed var(--line)',
-                        borderRadius: 10,
-                        padding: 10,
-                        background: 'var(--panel)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6,
-                      }}
-                    >
-                      <strong style={{ fontSize: 13 }}>4. Pai (opcional)</strong>
-                      <textarea
-                        rows={2}
-                        value={slotTexts.father}
-                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, father: e.target.value }))}
-                        onDrop={(e) => handleSlotTextDrop('father', e)}
-                        placeholder="Ex.: José Carlos da Silva, 05/08/1989, (82) 99999-0000"
-                      />
-                    </div>
-                    <div
-                      style={{
-                        border: '1px dashed var(--line)',
-                        borderRadius: 10,
-                        padding: 10,
-                        background: 'var(--panel)',
-                        display: 'flex',
-                        flexDirection: 'column',
-                        gap: 6,
-                      }}
-                    >
-                      <strong style={{ fontSize: 13 }}>5. Outros moradores da casa (opcional — 1 por linha)</strong>
-                      <textarea
-                        rows={2}
-                        value={slotTexts.household}
-                        onChange={(e) => setSlotTexts((prev) => ({ ...prev, household: e.target.value }))}
-                        onDrop={(e) => handleSlotTextDrop('household', e)}
-                        placeholder={'Ex.:\nPedro Henrique, 10/02/2018, irmão\nDona Maria, avó'}
-                      />
-                    </div>
-                  </div>
+                  <label className="field wide" style={{ marginBottom: 12 }}>
+                    <span>Texto guia para preenchimento automático (espaço único)</span>
+                    <textarea
+                      rows={8}
+                      value={pasteText}
+                      onChange={(e) => setPasteText(e.target.value)}
+                      onDrop={handleSingleTextDrop}
+                      placeholder={
+                        'Cole ou arraste aqui todo o texto de uma vez (WhatsApp, anotação ou ficha)...\n\n' +
+                        'Exemplo:\n' +
+                        'Beneficiário: Maria Clara da Silva, 12/05/2021, Feminino, SUS 708001234567890\n' +
+                        'Mãe: Ana Paula da Silva, 10/03/1992, CPF 123.456.789-00, RG 1234567 SSP/AL, (82) 98123-4567\n' +
+                        'Pai: José Carlos da Silva, 05/08/1989\n' +
+                        'Endereço: Rua São José, nº 45, Centro, Canapi - AL, CEP 57530-000\n' +
+                        'Bolsa Família: 600 · Renda: 800 · Aluguel: 250'
+                      }
+                    />
+                  </label>
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
                     <button
                       type="button"
                       className="button primary"
-                      onClick={() => applySlotTextsToForm(true)}
-                      disabled={
-                        !slotTexts.beneficiary.trim() &&
-                        !slotTexts.mother_guardian.trim() &&
-                        !slotTexts.residence.trim() &&
-                        !slotTexts.father.trim() &&
-                        !slotTexts.household.trim()
-                      }
+                      disabled={!pasteText.trim()}
+                      onClick={() => {
+                        const parsed = extractFromText(pasteText, 'Texto guia');
+                        if (!parsed.people.length && !parsed.address.street && !parsed.address.zip && !parsed.address.city) {
+                          setImportFeedback('Não encontrei campos reconhecíveis no texto. Confira ou pule para digitar manualmente.');
+                          return;
+                        }
+                        setImportBundle(parsed);
+                        setImportFeedback('Texto analisado! Confira abaixo quem é cada pessoa e clique em "Distribuir no formulário".');
+                      }}
                     >
-                      <CheckCircle2 size={16} /> Preencher formulário e continuar →
+                      <Sparkles size={16} /> Analisar e distribuir texto →
                     </button>
                     <button type="button" className="button" onClick={() => setFormTab('id')}>
-                      Ir direto para o formulário
+                      Pular e digitar manualmente →
                     </button>
                     <label className="button" style={{ cursor: 'pointer' }}>
                       <Upload size={15} /> Importar Excel / CSV
@@ -894,32 +739,12 @@ export default function BrRegistrationsPanel({
                         }}
                       />
                     </label>
-                    {(Object.values(slotTexts).some((v) => v.trim()) || importBundle) && (
+                    {(pasteText.trim() || importBundle) && (
                       <button type="button" className="button" onClick={resetImportState}>
-                        Limpar textos
+                        Limpar
                       </button>
                     )}
                   </div>
-
-                  <details style={{ marginBottom: 14 }}>
-                    <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13.5 }}>
-                      Ou colar tudo junto em um texto único (WhatsApp)
-                    </summary>
-                    <div className="form-grid" style={{ marginTop: 10, marginBottom: 10 }}>
-                      <label className="field wide">
-                        <span>Cole o texto inteiro aqui para classificar quem é cada pessoa</span>
-                        <textarea
-                          rows={4}
-                          value={pasteText}
-                          onChange={(e) => setPasteText(e.target.value)}
-                          placeholder={'Ex.:\nCriança: Maria Clara da Silva, 12/05/2021, SUS 708001234567890\nMãe: Ana Paula da Silva, CPF 123.456.789-00, RG 1234567 SSP/AL, (82) 98123-4567\nEndereço: Rua Nova, nº 45, Canapi, AL, 57530-000'}
-                        />
-                      </label>
-                    </div>
-                    <button type="button" className="button" disabled={!pasteText.trim()} onClick={handleAnalyzeText}>
-                      <Sparkles size={15} /> Analisar texto único
-                    </button>
-                  </details>
 
                   {importBundle && (
                     <div className="card" style={{ marginBottom: 16 }}>
