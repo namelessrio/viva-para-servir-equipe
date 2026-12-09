@@ -64,6 +64,58 @@ async function verifyAgainstLegacyIfConfigured(username: string, password: strin
   }
 }
 
+const normalizeIdentifier = (v: string) =>
+  String(v || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toLowerCase();
+
+const onlyDigits = (v: string) => String(v || '').replace(/\D/g, '');
+
+function findUserByIdentifier(users: any[], rawIdentifier: string) {
+  const identifier = normalizeIdentifier(rawIdentifier);
+  if (!identifier) return null;
+  return (
+    users.find(
+      (u) =>
+        u.active !== false &&
+        (normalizeIdentifier(u.username || '') === identifier ||
+          normalizeIdentifier(u.id || '') === identifier ||
+          (u.email && normalizeIdentifier(u.email) === identifier))
+    ) || null
+  );
+}
+
+function issueSessionResponse(user: any, isSecure: boolean) {
+  const ownerEmail = runtimeEnv.VPS_OWNER_EMAIL.toLowerCase();
+  const isOwner =
+    user.id === 'daniel' ||
+    (!!ownerEmail && String(user.email || '').toLowerCase() === ownerEmail);
+
+  const token = createSessionToken({
+    userId: user.id,
+    username: user.username || user.id,
+    email: String(user.email || '').toLowerCase(),
+    owner: isOwner,
+  });
+
+  return json(
+    {
+      ok: true,
+      actor: {
+        id: user.id,
+        name: user.name,
+        role: user.role,
+        username: user.username || user.id,
+        owner: isOwner,
+      },
+    },
+    200,
+    { 'Set-Cookie': buildSessionCookie(token, isSecure) }
+  );
+}
+
 export async function POST(req: Request) {
   try {
     const url = new URL(req.url);
@@ -79,21 +131,87 @@ export async function POST(req: Request) {
       );
     }
 
+    if (action === 'checkFirstAccess') {
+      const identifier = String(body.username || '').trim();
+      if (!identifier) {
+        return json({ error: 'Informe seu usuário ou e-mail.' }, 400);
+      }
+      const users = await getUsers();
+      const user = findUserByIdentifier(users, identifier);
+      if (!user) {
+        return json({ error: 'Usuário não encontrado. Confira seu nome de usuário com a direção.' }, 404);
+      }
+      if (user.passwordHash) {
+        return json({ alreadyActive: true, username: user.username || user.id, name: user.name });
+      }
+      return json({
+        needsActivation: true,
+        username: user.username || user.id,
+        name: user.name,
+        hasCpf: onlyDigits(user.cpf || '').length === 11,
+        hasBirth: /^\d{4}-\d{2}-\d{2}$/.test(String(user.birth || '')),
+      });
+    }
+
+    if (action === 'activateFirstAccess') {
+      const identifier = String(body.username || '').trim();
+      const newPassword = String(body.password || '');
+      const cpfInput = onlyDigits(body.cpf || '');
+      const birthInput = String(body.birth || '').trim();
+
+      if (!identifier) {
+        return json({ error: 'Informe seu usuário.' }, 400);
+      }
+      if (newPassword.length < 6) {
+        return json({ error: 'A senha precisa ter pelo menos 6 caracteres.' }, 400);
+      }
+
+      const users = await getUsers();
+      const user = findUserByIdentifier(users, identifier);
+      if (!user) {
+        return json({ error: 'Usuário não encontrado.' }, 404);
+      }
+      if (user.passwordHash) {
+        return json({ error: 'Este usuário já possui senha ativa. Volte para o login normal.' }, 409);
+      }
+
+      const storedCpf = onlyDigits(user.cpf || '');
+      const storedBirth = String(user.birth || '').trim();
+      const hasVerification = storedCpf.length === 11 || /^\d{4}-\d{2}-\d{2}$/.test(storedBirth);
+
+      if (!hasVerification) {
+        return json(
+          {
+            error:
+              'Seu cadastro ainda não possui CPF nem data de nascimento registrados. Peça ao Daniel para definir sua senha inicial em Acessos e histórico.',
+          },
+          403
+        );
+      }
+
+      const cpfMatches = storedCpf.length === 11 && cpfInput.length === 11 && cpfInput === storedCpf;
+      const birthMatches = /^\d{4}-\d{2}-\d{2}$/.test(storedBirth) && birthInput === storedBirth;
+
+      if (!cpfMatches && !birthMatches) {
+        return json(
+          { error: 'CPF ou data de nascimento não confere com seu cadastro. Confira os dados e tente novamente.' },
+          401
+        );
+      }
+
+      await saveUserPasswordHash(user, hashPassword(newPassword));
+      return issueSessionResponse(user, isSecure);
+    }
+
     if (action === 'login') {
-      const identifier = String(body.username || '').trim().toLowerCase();
+      const identifier = String(body.username || '').trim();
       const password = String(body.password || '');
       if (!identifier || !password) {
         return json({ error: 'Informe seu usuário e senha.' }, 400);
       }
 
       const users = await getUsers();
-      const user = users.find(
-        (u) =>
-          u.active !== false &&
-          (String(u.username || '').toLowerCase() === identifier ||
-            String(u.id || '').toLowerCase() === identifier ||
-            (u.email && String(u.email).toLowerCase() === identifier))
-      );
+      const user = findUserByIdentifier(users, identifier);
 
       if (!user) {
         return json({ error: 'Usuário ou senha inválidos.' }, 401);
@@ -106,6 +224,19 @@ export async function POST(req: Request) {
         valid = await verifyAgainstLegacyIfConfigured(user.username || user.id, password);
         if (valid) {
           await saveUserPasswordHash(user, hashPassword(password));
+        } else {
+          return json(
+            {
+              needsActivation: true,
+              username: user.username || user.id,
+              name: user.name,
+              hasCpf: onlyDigits(user.cpf || '').length === 11,
+              hasBirth: /^\d{4}-\d{2}-\d{2}$/.test(String(user.birth || '')),
+              message:
+                'Sua conta foi migrada para a nova versão. Confirme sua data de nascimento ou CPF para ativar sua senha agora.',
+            },
+            200
+          );
         }
       }
 
@@ -113,32 +244,7 @@ export async function POST(req: Request) {
         return json({ error: 'Usuário ou senha inválidos.' }, 401);
       }
 
-      const ownerEmail = runtimeEnv.VPS_OWNER_EMAIL.toLowerCase();
-      const isOwner =
-        user.id === 'daniel' ||
-        (!!ownerEmail && String(user.email || '').toLowerCase() === ownerEmail);
-
-      const token = createSessionToken({
-        userId: user.id,
-        username: user.username || user.id,
-        email: String(user.email || '').toLowerCase(),
-        owner: isOwner,
-      });
-
-      return json(
-        {
-          ok: true,
-          actor: {
-            id: user.id,
-            name: user.name,
-            role: user.role,
-            username: user.username || user.id,
-            owner: isOwner,
-          },
-        },
-        200,
-        { 'Set-Cookie': buildSessionCookie(token, isSecure) }
-      );
+      return issueSessionResponse(user, isSecure);
     }
 
     if (action === 'setPassword') {
