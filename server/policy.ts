@@ -51,18 +51,19 @@ export function projectState(u:Actor,all:any){
 }
 export function age(birth:string,day:string){if(!/^\d{4}-\d{2}-\d{2}$/.test(birth||''))return null;const date=new Date(birth+'T12:00:00Z');if(!Number.isFinite(+date)||date.toISOString().slice(0,10)!==birth||birth>day)return null;return +day.slice(0,4)-date.getUTCFullYear()-(day.slice(5)<birth.slice(5)?1:0)}
 export function validDay(day:string){return /^\d{4}-\d{2}-\d{2}$/.test(day||'')&&Number.isFinite(Date.parse(day+'T12:00:00Z'))&&new Date(day+'T12:00:00Z').toISOString().slice(0,10)===day}
-export function letterStage(status:string):'pendente'|'conferida'|'enviada'{
+export function letterStage(status:string):'pendente'|'entrega_conferir'|'conferida'|'enviada'{
  const s=String(status||'').trim().toLowerCase();
  if(s==='enviada'||s==='enviado')return 'enviada';
  if(s==='conferida'||s==='revisada'||s==='finalizada')return 'conferida';
+ if(s==='entrega_conferir'||s==='produzida'||s==='recebida'||s==='em revisão'||s==='em revisao')return 'entrega_conferir';
  return 'pendente';
 }
 export function canTransition(u:Actor,previous:string,next:string){
  const key=u.username||u.id;
  const canConfer=isDirector(u)||['doje','valeria'].includes(key);
  if(next==='enviado'||next==='enviada')return canConfer||(previous==='enviado'&&u.role!=='professor');
- if(u.role==='professor')return (previous==='produzida'&&next==='produzida')||['pendente','em produção','devolvida'].includes(previous)&&['em produção','produzida'].includes(next);
- return ['pendente','conferida','enviada','em produção','produzida','recebida','em revisão','revisada','devolvida','finalizada'].includes(next);
+ if(u.role==='professor')return (['produzida','entrega_conferir'].includes(previous)&&['produzida','entrega_conferir'].includes(next))||['pendente','em produção','devolvida'].includes(previous)&&['em produção','produzida','entrega_conferir'].includes(next);
+ return ['pendente','entrega_conferir','conferida','enviada','em produção','produzida','recebida','em revisão','revisada','devolvida','finalizada'].includes(next);
 }
 export function monday(day:string){const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));return d.toISOString().slice(0,10)}
 export function closedWeek(day:string,today:string){const d=new Date(monday(day)+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+7);return d.toISOString().slice(0,10)<=today}
