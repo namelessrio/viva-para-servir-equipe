@@ -536,18 +536,7 @@ export default function LettersPanel({
                         </select>
                       ) : (
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
-                          <span
-                            className={
-                              'badge ' +
-                              (st === 'enviada'
-                                ? 'green'
-                                : st === 'conferida'
-                                  ? 'blue'
-                                  : st === 'entrega_conferir'
-                                    ? 'purple'
-                                    : 'amber')
-                            }
-                          >
+                          <span className={`badge stage-${st}`}>
                             {stageDisplayLabel(st, l.program)}
                           </span>
                           {teacher && st === 'pendente' && (
