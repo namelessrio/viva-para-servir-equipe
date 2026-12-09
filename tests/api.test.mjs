@@ -115,4 +115,14 @@ await test('director can add, move and remove regular enrollments without archiv
  const exportContacts=async profile=>handle(new Request('https://test.invalid/api/vps2?action=export&kind=contacts&format=json&group=F',{headers:{'oai-authenticated-user-id':'test-owner','oai-authenticated-user-email':'owner@example.invalid','x-vps-profile':profile}}));
  const director=await exportContacts('daniel');assert.equal(director.status,200);const rows=(await director.json()).rows;assert(rows.some(r=>r.Participante===base.name&&r.Telefone==='+5582999991111'));assert.equal((await exportContacts('professor')).status,403);
 });
+await test('larVisit records slot 1 and slot 2 dates as presence P and enforces class scoping',async()=>{
+ const cur=(await call()).data,larClass=cur.classes.find(c=>c.type==='lar');
+ const larPerson=cur.people.find(p=>p.classIds.includes(larClass.id));
+ const month=cur.today.slice(0,7);
+ const r1=await call({action:'larVisit',personId:larPerson.id,classId:larClass.id,month,slot:1,day:cur.today});
+ assert.equal(r1.status,200);assert.equal(r1.data.record.status,'P');assert.equal(r1.data.record.slot,1);
+ assert.equal((await call({action:'larVisit',personId:larPerson.id,classId:larClass.id,month,slot:1,day:cur.today},'professor')).status,403);
+ const clear=await call({action:'larVisit',personId:larPerson.id,classId:larClass.id,month,slot:1,day:''});
+ assert.equal(clear.status,200);assert.equal(clear.data.cleared,true);
+});
 after(()=>sql.close());

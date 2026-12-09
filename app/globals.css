@@ -476,3 +476,21 @@ tbody tr{transition:background .14s ease}
 :root[data-theme="dark"] .awaiting-confirm-note{color:#fb923c}
 .batch-pdf-result{margin-bottom:16px;padding:13px 15px;border-radius:12px;border:1.5px solid rgba(103,67,162,.28);background:rgba(103,67,162,.05);font-size:13.5px}
 :root[data-theme="dark"] .batch-pdf-result{background:#1f1f26;border-color:rgba(157,118,242,.35)}
+
+/* Multi-select class chips & Atendimento no Lar 2-date inputs */
+.class-multi-picker{display:flex;flex-direction:column;gap:10px;padding:12px 14px;border:1px solid var(--line);border-radius:13px;background:rgba(103,67,162,.03);margin-bottom:14px}
+.class-multi-presets{display:flex;flex-wrap:wrap;align-items:center;gap:7px}
+.chip-preset{padding:5px 11px;border-radius:999px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);font-size:12px;font-weight:650;transition:all .15s ease}
+.chip-preset:hover{border-color:var(--violet);color:var(--violet)}
+.chip-preset.active{background:var(--violet);border-color:var(--violet);color:#fff}
+.class-multi-chips{display:flex;flex-wrap:wrap;gap:7px}
+.class-chip{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:10px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);font-size:12.5px;font-weight:600;transition:all .15s ease}
+.class-chip:hover{border-color:var(--violet);transform:translateY(-1px)}
+.class-chip.active{background:rgba(103,67,162,.12);border-color:var(--violet);color:var(--violet)}
+.lar-date-input{min-height:36px;padding:5px 8px;font-size:13px;border-radius:9px;border:1.5px solid var(--line);max-width:155px}
+.lar-date-input.filled{background:#dcfce7;border-color:#22c55e;color:#14532d;font-weight:700}
+:root[data-theme="dark"] .class-multi-picker{background:#1d1d23;border-color:#2e2e36}
+:root[data-theme="dark"] .chip-preset,:root[data-theme="dark"] .class-chip{background:#24242b;border-color:#353540;color:#e4e4ec}
+:root[data-theme="dark"] .chip-preset.active{background:#7c52c9;border-color:#9d76f2;color:#fff}
+:root[data-theme="dark"] .class-chip.active{background:rgba(157,118,242,.2);border-color:#9d76f2;color:#ddd6fe}
+:root[data-theme="dark"] .lar-date-input.filled{background:#14332a;border-color:#228765;color:#6ee7b7}

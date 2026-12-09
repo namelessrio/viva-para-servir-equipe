@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, Save, Users } from 'lucide-react';
+import { CalendarDays, Check, Users } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
 import { cancelledDay, monthMeetings, monthlyAttendance } from '../server/monthly-attendance';
 import { teacherColor } from '../server/schedule-view';
@@ -20,6 +20,7 @@ function getClassMeetingDays(
   if (cls.type === 'regular') {
     return monthMeetings(cls, month, allClasses, monthlyPlans, noProject);
   }
+  if (cls.type === 'lar') return [];
   const [y, m] = month.split('-').map(Number);
   if (!y || !m) return [];
   const weekdays = new Set<number>(
@@ -60,6 +61,12 @@ function personCode(p: Row) {
   return [p?.codeBr, p?.codeVps].filter(Boolean).join(' · ');
 }
 
+function classSortOrder(c: Row): number {
+  if (c.type === 'regular') return 0;
+  if (c.type === 'lar') return 1;
+  return 2;
+}
+
 export default function AttendancePanel({
   state,
   profile,
@@ -69,19 +76,14 @@ export default function AttendancePanel({
   setGroup,
   day,
   setDay,
-  day2,
-  setDay2,
-  slot,
-  setSlot,
   attendanceType,
   setAttendanceType,
-  marks,
-  setMarks,
   savingMarks,
   contactsUrl,
   onOpenPerson,
   onInstantMark,
-  onSaveJf,
+  onConfirmClassDay,
+  onSaveLarVisit,
 }: {
   state: Row;
   profile: string;
@@ -91,63 +93,78 @@ export default function AttendancePanel({
   setGroup: (v: string) => void;
   day: string;
   setDay: (v: string) => void;
-  day2: string;
-  setDay2: (v: string) => void;
-  slot: number;
-  setSlot: (v: number) => void;
   attendanceType: string;
   setAttendanceType: (v: string) => void;
-  marks: Row;
-  setMarks: React.Dispatch<React.SetStateAction<Row>>;
   savingMarks: Row;
   contactsUrl: (classId?: string) => string;
   onOpenPerson: (p: Row) => void;
-  onInstantMark: (p: Row, current: Row | undefined, classId: string, markDay: string, markSlot: number, status: string, reason?: string) => void;
-  onSaveJf: () => Promise<void>;
+  onInstantMark: (p: Row, current: Row | undefined, classId: string, markDay: string, markSlot: number, status: 'P' | 'F') => void;
+  onConfirmClassDay: (classId: string, markDay: string, markSlot: number, entries: Array<{ personId: string; status: 'P' | 'F'; version?: number }>) => Promise<void>;
+  onSaveLarVisit: (personId: string, classId: string, month: string, slot: 1 | 2, visitDay: string) => Promise<void>;
 }) {
   const [month, setMonth] = useState(() => (day || state.today).slice(0, 7));
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => (group ? [group] : []));
+  const [dayByClass, setDayByClass] = useState<Record<string, string>>({});
 
-  const classes: Row[] = state.classes || [];
+  // Sync external navigation into a specific class (e.g. from Horário Semanal or Turmas)
+  useEffect(() => {
+    if (group) {
+      setSelectedIds([group]);
+    }
+  }, [group]);
+
+  const classes: Row[] = useMemo(
+    () =>
+      [...(state.classes || [])].sort(
+        (a, b) => classSortOrder(a) - classSortOrder(b) || a.name.localeCompare(b.name, 'pt-BR', { numeric: true })
+      ),
+    [state.classes]
+  );
+
+  const regularIds = useMemo(() => classes.filter((c) => c.type === 'regular').map((c) => c.id), [classes]);
+  const larIds = useMemo(() => classes.filter((c) => c.type === 'lar').map((c) => c.id), [classes]);
+  const regularAndLarIds = useMemo(() => [...regularIds, ...larIds], [regularIds, larIds]);
+
   const activePeople: Row[] = useMemo(
     () => (state.people || []).filter((p: Row) => p.status !== 'inativo'),
     [state.people]
   );
   const attendance: Row[] = state.attendance || [];
+
   const visibleClasses = useMemo(
     () =>
-      classes
-        .filter(
-          (c) =>
-            !attendanceType ||
-            (attendanceType === 'regular' ? c.type === 'regular' : ['oficina', 'regular_jiu'].includes(c.type))
-        )
-        .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR', { numeric: true })),
+      classes.filter((c) => {
+        if (!attendanceType) return true;
+        if (attendanceType === 'regular') return c.type === 'regular';
+        if (attendanceType === 'lar') return c.type === 'lar';
+        if (attendanceType === 'regular_lar') return c.type === 'regular' || c.type === 'lar';
+        return ['oficina', 'regular_jiu'].includes(c.type);
+      }),
     [classes, attendanceType]
   );
 
-  const selectedClass = classes.find((c) => c.id === group) || null;
-  const activeDay = slot === 1 ? day : day2;
+  // Which classes to display right now
+  const classesToRender = useMemo(() => {
+    if (selectedIds.length > 0) {
+      return classes.filter((c) => selectedIds.includes(c.id));
+    }
+    return visibleClasses;
+  }, [classes, selectedIds, visibleClasses]);
 
-  // Scheduled meeting dates of the selected class in the active month
-  const selectedClassMeetings = useMemo(() => {
-    if (!selectedClass) return [];
-    return getClassMeetingDays(selectedClass, month, classes, state.monthlyPlans || [], state.noProject || []);
-  }, [selectedClass, month, classes, state.monthlyPlans, state.noProject]);
+  const monthMin = `${month}-01`;
+  const monthMax = (() => {
+    const [y, m] = month.split('-').map(Number);
+    if (!y || !m) return state.today;
+    const last = `${y}-${String(m).padStart(2, '0')}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+    return last < state.today ? last : state.today;
+  })();
 
-  // When switching class or month, snap active day to the most recent non-cancelled meeting day <= today (if available)
-  useEffect(() => {
-    if (!selectedClass || !selectedClassMeetings.length) return;
-    const valid = selectedClassMeetings.filter((d) => !d.cancelled);
-    if (!valid.length) return;
-    if (valid.some((d) => d.day === activeDay)) return;
-    const pastOrToday = valid.filter((d) => d.day <= state.today);
-    const best = (pastOrToday.length ? pastOrToday[pastOrToday.length - 1] : valid[0]).day;
-    if (slot === 1) setDay(best);
-    else setDay2(best);
-    setMarks({});
-  }, [group, month]);
+  function toggleClassChip(cid: string) {
+    setGroup('');
+    setSelectedIds((prev) => (prev.includes(cid) ? prev.filter((x) => x !== cid) : [...prev, cid]));
+  }
 
-  // Monthly attendance summary (same calculation as Relatórios) so each row shows monthly % right next to the day toggle
+  // Monthly attendance summary (same P-by-default calculation as Relatórios)
   const monthlySummaryByKey = useMemo(() => {
     const map = new Map<string, { present: number; expected: number; percentage: number | null }>();
     const rows = monthlyAttendance(
@@ -158,16 +175,25 @@ export default function AttendancePanel({
       state.noProject || [],
       month,
       state.today,
-      selectedClass?.type === 'regular' ? selectedClass.id : ''
+      ''
     );
     for (const r of rows) {
-      map.set(`${r.groupId}:${r.personId}`, { present: r.present, expected: r.expected, percentage: r.percentage });
+      const effectivePresent = (r.days || []).filter((d: Row) => d.day <= state.today && d.status !== 'F').length;
+      const pct = r.expected ? Math.round((effectivePresent / r.expected) * 10000) / 100 : null;
+      map.set(`${r.groupId}:${r.personId}`, { present: effectivePresent, expected: r.expected, percentage: pct });
     }
     return map;
-  }, [activePeople, classes, attendance, state.monthlyPlans, state.noProject, month, state.today, selectedClass]);
+  }, [activePeople, classes, attendance, state.monthlyPlans, state.noProject, month, state.today]);
 
-  const classesToRender = selectedClass ? [selectedClass] : visibleClasses;
-  const hasPendingJf = selectedClass && canSave && Object.values(marks).some((m: any) => m?.status === 'JF');
+  function findLarVisit(personId: string, classId: string, slotNum: 1 | 2): Row | undefined {
+    return attendance.find(
+      (a) =>
+        a.personId === personId &&
+        a.classId === classId &&
+        String(a.day || '').startsWith(month) &&
+        Number(a.slot || 1) === slotNum
+    );
+  }
 
   return (
     <section className="card attendance-card">
@@ -179,31 +205,14 @@ export default function AttendancePanel({
             onChange={(e) => {
               setAttendanceType(e.target.value);
               setGroup('');
-              setMarks({});
-              setSlot(1);
-            }}
-          >
-            <option value="">Todas as atividades</option>
-            <option value="regular">Turmas regulares · A a H</option>
-            <option value="oficina">Oficinas</option>
-          </select>
-        </label>
-        <label className="field">
-          <span>Turma</span>
-          <select
-            value={group}
-            onChange={(e) => {
-              setGroup(e.target.value);
-              setSlot(1);
-              setMarks({});
+              setSelectedIds([]);
             }}
           >
             <option value="">Todas as turmas</option>
-            {visibleClasses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
+            <option value="regular_lar">Turmas A a H + Atendimento no lar</option>
+            <option value="regular">Somente regulares · A a H</option>
+            <option value="lar">Somente Atendimento no lar</option>
+            <option value="oficina">Oficinas</option>
           </select>
         </label>
         <label className="field">
@@ -211,81 +220,133 @@ export default function AttendancePanel({
           <input
             type="month"
             value={month}
-            onChange={(e) => setMonth(e.target.value || state.today.slice(0, 7))}
-          />
-        </label>
-        <label className="field">
-          <span>{slot === 1 ? 'Data da chamada' : 'Data do 2º atendimento'}</span>
-          <input
-            type="date"
-            max={state.today}
-            value={activeDay}
             onChange={(e) => {
-              const v = e.target.value;
-              if (slot === 1) setDay(v);
-              else setDay2(v);
-              if (v) setMonth(v.slice(0, 7));
-              setMarks({});
+              setMonth(e.target.value || state.today.slice(0, 7));
+              setDayByClass({});
             }}
           />
         </label>
-        {selectedClass?.type === 'lar' && (
-          <label className="field">
-            <span>Lançar em</span>
-            <select
-              value={slot}
-              onChange={(e) => {
-                setSlot(+e.target.value);
-                setMarks({});
-              }}
-            >
-              <option value={1}>1º atendimento</option>
-              <option value={2}>2º atendimento</option>
-            </select>
-          </label>
-        )}
-        <a className="button" href={contactsUrl(group)} target="_blank" rel="noopener noreferrer">
+        <label className="field">
+          <span>Data de referência</span>
+          <input
+            type="date"
+            max={state.today}
+            value={day}
+            onChange={(e) => {
+              const v = e.target.value;
+              setDay(v);
+              if (v) setMonth(v.slice(0, 7));
+              setDayByClass({});
+            }}
+          />
+        </label>
+        <a
+          className="button"
+          href={contactsUrl(selectedIds.length === 1 ? selectedIds[0] : group)}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
           <Users size={16} /> Contatos
         </a>
       </div>
 
-      {/* Specific meeting days of the selected class */}
-      {selectedClass && selectedClassMeetings.length > 0 && (
-        <div className="class-days-bar">
-          <small className="class-days-label">
-            <CalendarDays size={14} /> Dias de encontro de <strong>{selectedClass.name}</strong> em {month.split('-').reverse().join('/')}:
-          </small>
-          <div className="day-pills">
-            {selectedClassMeetings.map((d) => {
-              const isSelected = d.day === activeDay;
-              const isFuture = d.day > state.today;
-              const wd = SHORT_DAYS[weekdayIdx(d.day)];
+      {/* Multi-select class chips (A–H + Atendimento no Lar + Oficinas) */}
+      {classes.length > 1 && (
+        <div className="class-multi-picker">
+          <div className="class-multi-presets">
+            <small className="muted" style={{ fontWeight: 600 }}>Selecionar turmas:</small>
+            <button
+              type="button"
+              className={'chip-preset' + (selectedIds.length === 0 && !attendanceType ? ' active' : '')}
+              onClick={() => {
+                setGroup('');
+                setAttendanceType('');
+                setSelectedIds([]);
+              }}
+            >
+              Todas ({classes.length})
+            </button>
+            {regularAndLarIds.length > 0 && (
+              <button
+                type="button"
+                className={
+                  'chip-preset' +
+                  (selectedIds.length === regularAndLarIds.length && regularAndLarIds.every((id) => selectedIds.includes(id))
+                    ? ' active'
+                    : '')
+                }
+                onClick={() => {
+                  setGroup('');
+                  setAttendanceType('');
+                  setSelectedIds(regularAndLarIds);
+                }}
+              >
+                A a H + Lar ({regularAndLarIds.length})
+              </button>
+            )}
+            {regularIds.length > 0 && (
+              <button
+                type="button"
+                className={
+                  'chip-preset' +
+                  (selectedIds.length === regularIds.length && regularIds.every((id) => selectedIds.includes(id))
+                    ? ' active'
+                    : '')
+                }
+                onClick={() => {
+                  setGroup('');
+                  setAttendanceType('');
+                  setSelectedIds(regularIds);
+                }}
+              >
+                Somente A a H ({regularIds.length})
+              </button>
+            )}
+            {larIds.length > 0 && (
+              <button
+                type="button"
+                className={
+                  'chip-preset' +
+                  (selectedIds.length === larIds.length && larIds.every((id) => selectedIds.includes(id))
+                    ? ' active'
+                    : '')
+                }
+                onClick={() => {
+                  setGroup('');
+                  setAttendanceType('');
+                  setSelectedIds(larIds);
+                }}
+              >
+                Atendimento no lar ({larIds.length})
+              </button>
+            )}
+            {selectedIds.length > 0 && (
+              <button
+                type="button"
+                className="chip-preset"
+                onClick={() => {
+                  setGroup('');
+                  setSelectedIds([]);
+                }}
+              >
+                Mostrar todas
+              </button>
+            )}
+          </div>
+          <div className="class-multi-chips">
+            {visibleClasses.map((c) => {
+              const active = selectedIds.includes(c.id);
+              const color = teacherColor(c.teacher || '', c.name || '');
               return (
                 <button
-                  key={d.day}
+                  key={c.id}
                   type="button"
-                  disabled={!!d.cancelled || isFuture}
-                  title={
-                    d.cancelled
-                      ? `Sem atividade: ${d.cancelled.reason}`
-                      : isFuture
-                        ? 'Encontro futuro (previsto)'
-                        : `Abrir chamada de ${fmtShort(d.day)}`
-                  }
-                  className={
-                    'day-pill' +
-                    (isSelected ? ' active' : '') +
-                    (d.cancelled ? ' cancelled' : '') +
-                    (isFuture ? ' future' : '')
-                  }
-                  onClick={() => {
-                    if (slot === 1) setDay(d.day);
-                    else setDay2(d.day);
-                    setMarks({});
-                  }}
+                  className={'class-chip' + (active ? ' active' : '')}
+                  onClick={() => toggleClassChip(c.id)}
                 >
-                  <strong>{fmtShort(d.day)}</strong>
-                  <span>{d.cancelled ? 'Feriado' : wd}</span>
+                  <i className="teacher-color-dot" style={{ backgroundColor: color }} />
+                  <span>{c.name}</span>
+                  {active && <Check size={13} />}
                 </button>
               );
             })}
@@ -293,8 +354,8 @@ export default function AttendancePanel({
         </div>
       )}
 
-      <p className="table-note" style={{ marginTop: 4, marginBottom: 14 }}>
-        Mesmo modelo de <strong>Relatórios</strong>: toque na célula da data para alternar <strong>P ↔ F</strong> imediatamente (salva na hora).
+      <p className="table-note" style={{ marginTop: 6, marginBottom: 14 }}>
+        Turmas regulares e oficinas já começam marcadas como <strong>P</strong> — toque no <strong>P</strong> de quem faltou para mudar para <strong>F</strong>. Em <strong>Atendimento no lar</strong>, informe as duas datas de atendimento do mês ao lado do nome da criança.
       </p>
 
       {classesToRender.map((c) => {
@@ -303,33 +364,117 @@ export default function AttendancePanel({
           .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
         if (!members.length) return null;
 
+        const color = teacherColor(c.teacher || '', c.name || '');
+
+        // SPECIAL LAYOUT FOR ATENDIMENTO NO LAR (2 monthly dates right next to child's name)
+        if (c.type === 'lar') {
+          let totalVisits = 0;
+          const larRows = members.map((p) => {
+            const v1 = findLarVisit(p.id, c.id, 1);
+            const v2 = findLarVisit(p.id, c.id, 2);
+            const done = (v1 ? 1 : 0) + (v2 ? 1 : 0);
+            totalVisits += done;
+            return { p, v1, v2, done, pct: Math.round((done / 2) * 100) };
+          });
+
+          return (
+            <section key={c.id} className="monthly-group att-class-block" style={{ marginTop: 18 }}>
+              <div className="att-class-head" style={{ borderLeft: `4px solid ${color}` }}>
+                <div>
+                  <h3 style={{ margin: 0 }}>
+                    {c.name}{' '}
+                    <small style={{ fontWeight: 500, color: 'var(--muted)' }}>
+                      · {c.teacher || 'Sem professora'} · {month.split('-').reverse().join('/')}
+                    </small>
+                  </h3>
+                  <div className="att-counters">
+                    <span className="badge green">{totalVisits} atendimento(s) lançado(s)</span>
+                    <span className="badge purple">{members.length} criança(s)</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="table-wrap att-report-wrap">
+                <table className="att-report-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Participante</th>
+                      <th scope="col" style={{ textAlign: 'center', minWidth: 145 }}>Atendimento 1</th>
+                      <th scope="col" style={{ textAlign: 'center', minWidth: 145 }}>Atendimento 2</th>
+                      <th scope="col" style={{ textAlign: 'center', width: 92 }}>Mês</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {larRows.map(({ p, v1, v2, done, pct }) => (
+                      <tr key={p.id}>
+                        <td>
+                          <button type="button" className="person-cell att-person-btn" onClick={() => onOpenPerson(p)}>
+                            <ParticipantAvatar person={p} profile={profile} />
+                            <span>
+                              <strong>{p.name}</strong>
+                              <small>{personCode(p)}</small>
+                            </span>
+                          </button>
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <input
+                            type="date"
+                            aria-label={`Atendimento 1 de ${p.name}`}
+                            min={monthMin}
+                            max={monthMax}
+                            disabled={!canSave || busy}
+                            value={v1?.day || ''}
+                            className={v1?.day ? 'lar-date-input filled' : 'lar-date-input'}
+                            onChange={(e) => onSaveLarVisit(p.id, c.id, month, 1, e.target.value)}
+                          />
+                        </td>
+                        <td style={{ textAlign: 'center' }}>
+                          <input
+                            type="date"
+                            aria-label={`Atendimento 2 de ${p.name}`}
+                            min={monthMin}
+                            max={monthMax}
+                            disabled={!canSave || busy}
+                            value={v2?.day || ''}
+                            className={v2?.day ? 'lar-date-input filled' : 'lar-date-input'}
+                            onChange={(e) => onSaveLarVisit(p.id, c.id, month, 2, e.target.value)}
+                          />
+                        </td>
+                        <td style={{ textAlign: 'center', fontWeight: 600 }}>
+                          <span className={done === 2 ? 'badge green' : done === 1 ? 'badge amber' : 'badge gray'}>
+                            {done}/2 · {pct}%
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          );
+        }
+
+        // REGULAR & OFICINA CLASSES — scheduled meeting days visible per class + P default / F toggle
         const cMeetings = getClassMeetingDays(c, month, classes, state.monthlyPlans || [], state.noProject || []);
         const validMeetings = cMeetings.filter((d) => !d.cancelled);
-        // For "all classes" view, pick the class's own matching meeting day if activeDay isn't one of its days, else activeDay
-        const classDay =
-          selectedClass
-            ? activeDay
-            : validMeetings.some((d) => d.day === activeDay)
-              ? activeDay
-              : (validMeetings.filter((d) => d.day <= state.today).slice(-1)[0]?.day || activeDay);
+        const defaultDay = validMeetings.some((d) => d.day === day)
+          ? day
+          : (validMeetings.filter((d) => d.day <= state.today).slice(-1)[0]?.day || day);
+        const classDay = dayByClass[c.id] || defaultDay;
         const isCancelled = cancelledDay(classDay, c.id, state.noProject || []);
-        const color = teacherColor(c.teacher || '', c.name || '');
 
         let countP = 0;
         let countF = 0;
-        let countJF = 0;
-        let countOpen = 0;
+        let unsavedCount = 0;
         const rows = members.map((p) => {
           const current = attendance.find(
-            (a) => a.personId === p.id && a.classId === c.id && a.day === classDay && Number(a.slot || 1) === slot
+            (a) => a.personId === p.id && a.classId === c.id && a.day === classDay && Number(a.slot || 1) === 1
           );
-          const localMark = c.id === group && marks[p.id] ? marks[p.id] : current || { status: '', reason: '' };
-          const st = localMark.status || '';
-          if (st === 'P') countP++;
-          else if (st === 'F') countF++;
-          else if (st === 'JF') countJF++;
-          else countOpen++;
-          return { p, current, localMark, st };
+          if (!current) unsavedCount++;
+          const effectiveStatus: 'P' | 'F' = current?.status === 'F' ? 'F' : 'P';
+          if (effectiveStatus === 'F') countF++;
+          else countP++;
+          return { p, current, effectiveStatus };
         });
 
         return (
@@ -345,24 +490,75 @@ export default function AttendancePanel({
                 <div className="att-counters">
                   <span className="badge green">{countP} P</span>
                   <span className="badge red">{countF} F</span>
-                  {countJF > 0 && <span className="badge amber">{countJF} JF</span>}
-                  {countOpen > 0 && <span className="badge gray">{countOpen} em aberto</span>}
+                  {cMeetings.length > 0 && (
+                    <span className="badge gray">{validMeetings.length} encontros previstos no mês</span>
+                  )}
                 </div>
               </div>
-              {!selectedClass && (
-                <button
-                  type="button"
-                  className="button"
-                  onClick={() => {
-                    setGroup(c.id);
-                    setDay(classDay);
-                    setMarks({});
-                  }}
-                >
-                  Abrir só esta turma
-                </button>
-              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {canSave && !isCancelled && unsavedCount > 0 && classDay <= state.today && (
+                  <button
+                    type="button"
+                    className="button primary"
+                    disabled={busy}
+                    onClick={() =>
+                      onConfirmClassDay(
+                        c.id,
+                        classDay,
+                        1,
+                        rows.map((r) => ({
+                          personId: r.p.id,
+                          status: r.effectiveStatus,
+                          version: r.current?.version,
+                        }))
+                      )
+                    }
+                  >
+                    <Check size={15} /> Confirmar chamada ({countP} P · {countF} F)
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* Scheduled meeting days of THIS class right inside its section */}
+            {cMeetings.length > 0 && (
+              <div className="class-days-bar" style={{ marginTop: 8 }}>
+                <small className="class-days-label">
+                  <CalendarDays size={14} /> Dias previstos de atividade ({month.split('-').reverse().join('/')}):
+                </small>
+                <div className="day-pills">
+                  {cMeetings.map((d) => {
+                    const isSelected = d.day === classDay;
+                    const isFuture = d.day > state.today;
+                    const wd = SHORT_DAYS[weekdayIdx(d.day)];
+                    return (
+                      <button
+                        key={d.day}
+                        type="button"
+                        disabled={!!d.cancelled || isFuture}
+                        title={
+                          d.cancelled
+                            ? `Sem atividade: ${d.cancelled.reason}`
+                            : isFuture
+                              ? 'Dia previsto (futuro)'
+                              : `Abrir chamada de ${fmtShort(d.day)}`
+                        }
+                        className={
+                          'day-pill' +
+                          (isSelected ? ' active' : '') +
+                          (d.cancelled ? ' cancelled' : '') +
+                          (isFuture ? ' future' : '')
+                        }
+                        onClick={() => setDayByClass((prev) => ({ ...prev, [c.id]: d.day }))}
+                      >
+                        <strong>{fmtShort(d.day)}</strong>
+                        <span>{d.cancelled ? 'Feriado' : isFuture ? `${wd} · Prev.` : wd}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {isCancelled ? (
               <p className="notice" style={{ marginTop: 8 }}>
@@ -374,7 +570,7 @@ export default function AttendancePanel({
                   <thead>
                     <tr>
                       <th scope="col">Participante</th>
-                      <th scope="col" style={{ textAlign: 'center', width: 120 }}>
+                      <th scope="col" style={{ textAlign: 'center', width: 92 }}>
                         <time dateTime={classDay}>{fmtShort(classDay)}</time>
                         <small style={{ display: 'block', fontWeight: 400 }}>{SHORT_DAYS[weekdayIdx(classDay)]}</small>
                       </th>
@@ -384,17 +580,10 @@ export default function AttendancePanel({
                     </tr>
                   </thead>
                   <tbody>
-                    {rows.map(({ p, current, localMark, st }) => {
-                      const key = `${p.id}:${c.id}:${classDay}:${slot}`;
-                      const nextStatus: 'P' | 'F' = st === 'P' ? 'F' : 'P';
-                      const cellClass =
-                        st === 'P'
-                          ? 'pf-cell is-p'
-                          : st === 'F'
-                            ? 'pf-cell is-f'
-                            : st === 'JF'
-                              ? 'pf-cell is-jf'
-                              : 'pf-cell is-open';
+                    {rows.map(({ p, current, effectiveStatus }) => {
+                      const key = `${p.id}:${c.id}:${classDay}:1`;
+                      const nextStatus: 'P' | 'F' = effectiveStatus === 'P' ? 'F' : 'P';
+                      const cellClass = effectiveStatus === 'P' ? 'pf-cell is-p' : 'pf-cell is-f';
                       const summary = monthlySummaryByKey.get(`${c.id}:${p.id}`);
                       const isSaving = savingMarks[key] === 'saving';
 
@@ -408,21 +597,6 @@ export default function AttendancePanel({
                                 <small>{personCode(p)}</small>
                               </span>
                             </button>
-                            {st === 'JF' && c.id === group && (
-                              <input
-                                className="reason"
-                                style={{ marginTop: 6 }}
-                                placeholder="Justificativa obrigatória para JF"
-                                value={localMark.reason || ''}
-                                disabled={!canSave}
-                                onChange={(e) =>
-                                  setMarks((m) => ({
-                                    ...m,
-                                    [p.id]: { ...localMark, status: 'JF', reason: e.target.value },
-                                  }))
-                                }
-                              />
-                            )}
                             {savingMarks[key] && (
                               <span className="save-status" role="status">
                                 {isSaving ? 'Salvando…' : savingMarks[key] === 'saved' ? 'Salvo' : 'Não salvo'}
@@ -430,51 +604,17 @@ export default function AttendancePanel({
                             )}
                           </td>
                           <td style={{ textAlign: 'center' }}>
-                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                              <button
-                                type="button"
-                                disabled={!canSave || isSaving}
-                                className={cellClass}
-                                style={{ minWidth: 44, height: 38, fontSize: '0.92rem' }}
-                                title={`Toque para marcar ${nextStatus}`}
-                                aria-label={`${p.name}: ${st || 'em aberto'} (mudar para ${nextStatus})`}
-                                onClick={() => {
-                                  setMarks((prev) => {
-                                    const next = { ...prev };
-                                    delete next[p.id];
-                                    return next;
-                                  });
-                                  onInstantMark(p, current, c.id, classDay, slot, nextStatus, localMark.reason || '');
-                                }}
-                              >
-                                {st || '—'}
-                              </button>
-                              {canSave && (
-                                <button
-                                  type="button"
-                                  className={'att-jf-btn ' + (st === 'JF' ? 'selected' : '')}
-                                  style={{ height: 38, padding: '0 8px' }}
-                                  title="Falta justificada (JF)"
-                                  onClick={() => {
-                                    if (group !== c.id) {
-                                      setGroup(c.id);
-                                      setDay(classDay);
-                                      setMarks({ [p.id]: { ...current, status: 'JF', reason: current?.reason || '' } });
-                                    } else {
-                                      setMarks((m) => ({
-                                        ...m,
-                                        [p.id]: {
-                                          ...localMark,
-                                          status: st === 'JF' ? 'F' : 'JF',
-                                        },
-                                      }));
-                                    }
-                                  }}
-                                >
-                                  JF
-                                </button>
-                              )}
-                            </div>
+                            <button
+                              type="button"
+                              disabled={!canSave || isSaving}
+                              className={cellClass}
+                              style={{ minWidth: 48, height: 38, fontSize: '0.95rem' }}
+                              title={`Toque para mudar para ${nextStatus}`}
+                              aria-label={`${p.name}: ${effectiveStatus} (mudar para ${nextStatus})`}
+                              onClick={() => onInstantMark(p, current, c.id, classDay, 1, nextStatus)}
+                            >
+                              {effectiveStatus}
+                            </button>
                           </td>
                           <td style={{ textAlign: 'center', fontWeight: 600 }}>
                             {summary ? (
@@ -498,15 +638,6 @@ export default function AttendancePanel({
           </section>
         );
       })}
-
-      {hasPendingJf && (
-        <div className="sticky-save">
-          <span>P e F salvam na hora. Clique ao lado para gravar justificativas de JF.</span>
-          <button disabled={busy} className="button primary" onClick={onSaveJf}>
-            <Save size={16} /> {busy ? 'Salvando…' : 'Salvar justificativas JF'}
-          </button>
-        </div>
-      )}
     </section>
   );
 }

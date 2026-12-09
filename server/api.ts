@@ -265,6 +265,29 @@ export async function handle(req:Request){try{
   const existingAttendance=await rows('attendance');const checked:any[]=[];for(const entry of b.entries){const naturalId=entry.personId+':'+b.classId+':'+b.day+':'+(b.slot||1);const old=await get('attendance',naturalId)||existingAttendance.find(a=>a.personId===entry.personId&&a.classId===b.classId&&a.day===b.day&&Number(a.slot||1)===Number(b.slot||1));const entryId=old?.id||naturalId;const value=await validate(u,'attendance',{...entry,id:entryId,classId:b.classId,day:b.day,slot:b.slot||1,version:entry.version},old);checked.push({value,old})}
   const records=[];let saved=0;try{for(const {value,old}of checked){records.push(await write(u,'attendance',value,old,'registrar frequência'));saved++}}catch(e:any){return json({error:e.message,saved,total:checked.length,partial:saved>0},e.status||409)}await syncCompensation(u,checked.map(x=>x.value.personId));return json({ok:true,saved,records:(await rows('attendance')).filter(a=>checked.some(x=>x.value.personId===a.personId)&&(u.role!=='professor'||u.groups.includes(a.classId))),replacements:(await rows('replacements')).filter(r=>checked.some(x=>x.value.personId===r.personId))});
  }
+ if(b.action==='larVisit'){
+  if(!can(u,'save','attendance'))fail('Lançamento não autorizado.',403);
+  const personId=required(b.personId,'o participante',100),classId=required(b.classId,'a turma',100),month=str(b.month,7),slot=Number(b.slot||1),day=str(b.day,10);
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail('Mês inválido.');
+  if(![1,2].includes(slot))fail('Atendimento inválido.');
+  const p=await get('people',personId),g=await get('classes',classId);
+  if(!p||p.archived)fail('Participante não encontrado.',404);
+  if(!g||g.type!=='lar'||!p.classIds?.includes(g.id)||(u.role==='professor'&&!u.groups.includes(g.id)))fail('Turma de atendimento no lar não autorizada.',403);
+  if(!ownPerson(u,p))fail('Participante fora das suas turmas.',403);
+  const existingAttendance=await rows('attendance');
+  const naturalId=`survival:${personId}:${classId}:${month}:${slot}`;
+  const old=await get('attendance',naturalId)||existingAttendance.find(a=>a.personId===personId&&a.classId===classId&&String(a.day||'').startsWith(month)&&Number(a.slot||1)===slot);
+  if(!day){
+   if(old&&!old.archived)await write(u,'attendance',old,old,`remover data de atendimento no lar ${slot}`,true);
+   return json({ok:true,cleared:true});
+  }
+  if(!validDay(day)||day>today())fail('Use uma data válida até hoje.');
+  if(!day.startsWith(month))fail('A data do atendimento precisa estar dentro do mês selecionado.');
+  const nextId=old?.id||naturalId;
+  const next={id:nextId,personId,classId,day,slot,status:'P',reason:'',actor:u.id,survivalVisit:true,originalStatus:old?.originalStatus||'P',version:old?.version};
+  const saved=await write(u,'attendance',next,old?.archived?null:old,`registrar atendimento no lar ${slot}`,false);
+  return json({ok:true,record:saved});
+ }
  if(b.action==='replace'){
   if(!can(u,'replace','attendance'))fail('Reposição não autorizada.',403);const rs=await rows('attendance'),classes=await rows('classes'),replacements=await rows('replacements');const value=validateReplacement(rs,classes,replacements,b.regularId,b.sourceId,today());const p=await get('people',value.personId);if(!ownPerson(u,p))fail('Participante fora do seu acesso.',403);if(u.role==='professor')fail('A reposição é aplicada pela gestão.',403);return json({ok:true,record:await write(u,'replacements',{...value,id:id(),reason:required(b.reason,'a justificativa',1000),actor:u.id},null,'aplicar reposição')});
  }
