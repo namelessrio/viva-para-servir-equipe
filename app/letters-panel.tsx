@@ -4,6 +4,8 @@ import {
   Check,
   CheckCheck,
   Download,
+  FileText,
+  FileUp,
   MessageCircle,
   Search,
   Upload,
@@ -13,11 +15,17 @@ import { letterStage } from '../server/policy';
 import { teacherColor } from '../server/schedule-view';
 import { formatAttendanceShiftsBlock, getNextAttendanceShifts } from '../server/attendance-shifts';
 import { download, xlsx } from './spreadsheets';
+import { findLetterPdf } from './letter-pdf-batch';
 
 type Row = Record<string, any>;
 export type LetterStage = 'pendente' | 'entrega_conferir' | 'conferida' | 'enviada';
 
-export function stageDisplayLabel(st: LetterStage, program = 'BR'): string {
+export function stageDisplayLabel(st: LetterStage, program = 'BR', forTeacher = false): string {
+  if (forTeacher) {
+    if (st === 'conferida' || st === 'enviada') return 'Concluída';
+    if (st === 'entrega_conferir') return 'Entregue';
+    return 'Pendente';
+  }
   if (st === 'enviada') return program === 'VPS' ? 'Enviada' : 'Enviada à Compassion';
   if (st === 'conferida') return 'Conferida';
   if (st === 'entrega_conferir') return 'Entrega a conferir';
@@ -39,6 +47,13 @@ function waDigits(rawPhone: string): string {
   return d.length >= 12 ? d : '';
 }
 
+export interface BatchPdfSummary {
+  total: number;
+  linked: number;
+  created: number;
+  unmatched: Array<{ fileName: string; reason: string }>;
+}
+
 export default function LettersPanel({
   state,
   profile,
@@ -55,7 +70,9 @@ export default function LettersPanel({
   setSearch,
   onOpenPerson,
   onOpenLetter,
+  onOpenLetterPdf,
   onImport,
+  onBatchImportPdfs,
   onChangeStage,
   onBulkApply,
   onToast,
@@ -75,7 +92,9 @@ export default function LettersPanel({
   setSearch: (v: string) => void;
   onOpenPerson: (p: Row) => void;
   onOpenLetter: (l: Row) => void;
+  onOpenLetterPdf: (l: Row, attachedFile: Row | null) => Promise<void>;
   onImport: () => void;
+  onBatchImportPdfs: (files: File[], onProgress: (done: number, total: number) => void) => Promise<BatchPdfSummary>;
   onChangeStage: (l: Row, next: LetterStage) => Promise<void>;
   onBulkApply: (ids: string[], next: LetterStage) => Promise<void>;
   onToast: (msg: string) => void;
@@ -85,6 +104,8 @@ export default function LettersPanel({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkQuery, setBulkQuery] = useState('');
   const [bulkTarget, setBulkTarget] = useState<LetterStage>('conferida');
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
+  const [batchSummary, setBatchSummary] = useState<BatchPdfSummary | null>(null);
 
   const people: Row[] = state.people || [];
   const classes: Row[] = state.classes || [];
@@ -131,7 +152,7 @@ export default function LettersPanel({
     });
   }, [activeLetters, letterProgram, group, search, peopleById, classById]);
 
-  // Teacher progress chart (grouped from modalityLetters before teacher/status filters)
+  // Teacher progress chart (shown for reviewers: Daniel, Doje, Valéria, Bia)
   const teacherStats = useMemo(() => {
     const map = new Map<
       string,
@@ -165,8 +186,12 @@ export default function LettersPanel({
   );
 
   const stageCounts = useMemo(() => {
-    const c = { pendente: 0, entrega_conferir: 0, conferida: 0, enviada: 0, total: teacherScoped.length };
-    for (const l of teacherScoped) c[letterStage(l.status)]++;
+    const c = { pendente: 0, entrega_conferir: 0, conferida: 0, enviada: 0, concluida: 0, total: teacherScoped.length };
+    for (const l of teacherScoped) {
+      const st = letterStage(l.status);
+      c[st]++;
+      if (st === 'conferida' || st === 'enviada') c.concluida++;
+    }
     return c;
   }, [teacherScoped]);
 
@@ -174,6 +199,9 @@ export default function LettersPanel({
     if (!statusFilter) return teacherScoped;
     if (statusFilter === 'abertas') {
       return teacherScoped.filter((l: Row) => ['pendente', 'entrega_conferir'].includes(letterStage(l.status)));
+    }
+    if (statusFilter === 'concluida') {
+      return teacherScoped.filter((l: Row) => ['conferida', 'enviada'].includes(letterStage(l.status)));
     }
     return teacherScoped.filter((l: Row) => letterStage(l.status) === statusFilter);
   }, [teacherScoped, statusFilter]);
@@ -214,6 +242,22 @@ export default function LettersPanel({
     onToast(matched.length ? `${matched.length} carta(s) selecionada(s).` : 'Nenhuma carta encontrada com esses códigos/nomes.');
   }
 
+  async function handleBatchPdfs(fileList: FileList | null) {
+    const list = Array.from(fileList || []).filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+    if (!list.length) {
+      onToast('Selecione um ou mais arquivos PDF de cartas.');
+      return;
+    }
+    setBatchSummary(null);
+    setBatchProgress({ done: 0, total: list.length });
+    try {
+      const summary = await onBatchImportPdfs(list, (done, total) => setBatchProgress({ done, total }));
+      setBatchSummary(summary);
+    } finally {
+      setBatchProgress(null);
+    }
+  }
+
   function exportExcel() {
     if (!filteredLetters.length) {
       onToast('Nenhuma carta neste filtro para exportar.');
@@ -232,7 +276,7 @@ export default function LettersPanel({
         Turmas: pClasses,
         Código_da_carta: l.letterCode,
         Tipo: l.type,
-        Situação: stageDisplayLabel(st, l.program),
+        Situação: stageDisplayLabel(st, l.program, teacher),
         Prazo: l.due || '',
         Responsável: p.guardian || p.mother || '',
         Telefone: p.phone || '',
@@ -248,7 +292,7 @@ export default function LettersPanel({
 
   return (
     <>
-      {/* Intuitive Teacher Letter Progress Chart */}
+      {/* Intuitive Teacher Letter Progress Chart — visible for reviewers */}
       {!teacher && teacherStats.length > 0 && (
         <section className="card">
           <div className="section-head" style={{ marginBottom: 14 }}>
@@ -307,7 +351,7 @@ export default function LettersPanel({
         </section>
       )}
 
-      {/* Main Letters List + Filters + Bulk Action */}
+      {/* Main Letters List + Filters + Batch PDF Import + Bulk Action */}
       <section className="card">
         <div className="section-head">
           <div>
@@ -315,9 +359,15 @@ export default function LettersPanel({
               Correspondências · {filteredLetters.length}
               {teacherFilter ? ` · ${teacherFilter}` : ''}
             </h2>
-            <p>
-              {stageCounts.pendente} pendente(s) · {stageCounts.entrega_conferir} entrega a conferir · {stageCounts.conferida} conferida(s) · {stageCounts.enviada} enviada(s)
-            </p>
+            {teacher ? (
+              <p>
+                {stageCounts.pendente} pendente(s) · {stageCounts.entrega_conferir} entregue(s) aguardando confirmação · {stageCounts.concluida} concluída(s)
+              </p>
+            ) : (
+              <p>
+                {stageCounts.pendente} pendente(s) · {stageCounts.entrega_conferir} entrega a conferir · {stageCounts.conferida} conferida(s) · {stageCounts.enviada} enviada(s)
+              </p>
+            )}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
             {canConfer && (
@@ -335,16 +385,60 @@ export default function LettersPanel({
                 <CheckCheck size={16} /> {bulkMode ? 'Fechar seleção' : 'Selecionar em lote'}
               </button>
             )}
-            <button type="button" className="button" onClick={exportExcel}>
-              <Download size={16} /> Baixar Excel ({filteredLetters.length})
-            </button>
-            {state.permissions?.letters?.import && (
-              <button type="button" className="button primary" onClick={onImport}>
-                <Upload size={16} /> Importar Excel ou PDF
+            {!teacher && (
+              <button type="button" className="button" onClick={exportExcel}>
+                <Download size={16} /> Baixar Excel ({filteredLetters.length})
+              </button>
+            )}
+            {(canConfer || state.permissions?.letters?.import) && !teacher && (
+              <label className="button primary" style={{ cursor: busy || batchProgress ? 'wait' : 'pointer' }}>
+                <FileUp size={16} />
+                {batchProgress ? `Importando PDFs (${batchProgress.done}/${batchProgress.total})…` : 'Importar PDFs das cartas'}
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  multiple
+                  disabled={busy || !!batchProgress}
+                  className="file-input"
+                  onChange={(e) => {
+                    handleBatchPdfs(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            )}
+            {state.permissions?.letters?.import && !teacher && (
+              <button type="button" className="button" onClick={onImport}>
+                <Upload size={16} /> Importar planilha
               </button>
             )}
           </div>
         </div>
+
+        {/* Multi-PDF Batch Import Result */}
+        {batchSummary && (
+          <div className="batch-pdf-result">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <strong>
+                Importação de PDFs concluída: {batchSummary.linked} vinculado(s) a cartas existentes
+                {batchSummary.created > 0 ? ` · ${batchSummary.created} nova(s) carta(s) criada(s)` : ''}
+                {batchSummary.unmatched.length > 0 ? ` · ${batchSummary.unmatched.length} sem correspondência` : ''}
+              </strong>
+              <button type="button" className="text-button" onClick={() => setBatchSummary(null)}>
+                Fechar resumo
+              </button>
+            </div>
+            {batchSummary.unmatched.length > 0 && (
+              <ul className="error-list" style={{ marginTop: 8 }}>
+                {batchSummary.unmatched.map((u, i) => (
+                  <li key={i}>
+                    <strong>{u.fileName}</strong>: {u.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         <div className="filters">
           <label className="search">
@@ -368,17 +462,26 @@ export default function LettersPanel({
               </option>
             ))}
           </select>
-          <select aria-label="Situação da carta" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="">Todas ({stageCounts.total})</option>
-            <option value="abertas">Em aberto — Pendente + A conferir ({stageCounts.pendente + stageCounts.entrega_conferir})</option>
-            <option value="pendente">Pendente ({stageCounts.pendente})</option>
-            <option value="entrega_conferir">Entrega a conferir ({stageCounts.entrega_conferir})</option>
-            <option value="conferida">Conferida ({stageCounts.conferida})</option>
-            <option value="enviada">Enviada à Compassion ({stageCounts.enviada})</option>
-          </select>
+          {teacher ? (
+            <select aria-label="Situação da carta" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="">Todas ({stageCounts.total})</option>
+              <option value="pendente">Pendente ({stageCounts.pendente})</option>
+              <option value="entrega_conferir">Entregue — aguardando confirmação ({stageCounts.entrega_conferir})</option>
+              <option value="concluida">Concluída ({stageCounts.concluida})</option>
+            </select>
+          ) : (
+            <select aria-label="Situação da carta" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="">Todas ({stageCounts.total})</option>
+              <option value="abertas">Em aberto — Pendente + A conferir ({stageCounts.pendente + stageCounts.entrega_conferir})</option>
+              <option value="pendente">Pendente ({stageCounts.pendente})</option>
+              <option value="entrega_conferir">Entrega a conferir ({stageCounts.entrega_conferir})</option>
+              <option value="conferida">Conferida ({stageCounts.conferida})</option>
+              <option value="enviada">Enviada à Compassion ({stageCounts.enviada})</option>
+            </select>
+          )}
         </div>
 
-        {/* Bulk selection bar — works on ANY active filter */}
+        {/* Bulk selection bar — works on ANY active filter for reviewers */}
         {canConfer && (bulkMode || selectedIds.length > 0) && (
           <div className="floating-bulk-bar">
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
@@ -469,9 +572,10 @@ export default function LettersPanel({
                 const st = letterStage(l.status);
                 const tName = teacherOf(p);
                 const pClasses = (p.classIds || []).map((cid: string) => classById.get(cid)?.name).filter(Boolean).join(', ');
-                const hasPdf = files.some((f) => f.kind === 'letters' && f.record_id === l.id);
+                const attachedPdf = findLetterPdf(l, files);
                 const overdue = st === 'pendente' && l.due && l.due < state.today;
                 const checked = selectedIds.includes(l.id);
+                const teacherDone = teacher && (st === 'conferida' || st === 'enviada');
 
                 return (
                   <tr key={l.id}>
@@ -511,14 +615,18 @@ export default function LettersPanel({
                         {l.letterCode}
                       </button>
                       <small style={{ display: 'block' }}>
-                        {l.type} · {fmtDate(l.due)}
+                        {l.program === 'VPS' ? 'VPS' : 'BR'} · {l.type} · {fmtDate(l.due)}
                         {overdue ? ' · ATRASADA' : ''}
                       </small>
-                      {hasPdf && (
-                        <span className="badge blue" style={{ marginTop: 3 }}>
-                          PDF anexado
+                      {attachedPdf ? (
+                        <span className="badge blue" style={{ marginTop: 3 }} title={attachedPdf.name}>
+                          PDF oficial anexado
                         </span>
-                      )}
+                      ) : l.program === 'VPS' ? (
+                        <span className="badge purple" style={{ marginTop: 3 }}>
+                          Modelo VPS
+                        </span>
+                      ) : null}
                     </td>
                     <td>
                       {canConfer ? (
@@ -534,29 +642,46 @@ export default function LettersPanel({
                           <option value="conferida">Conferida</option>
                           <option value="enviada">{l.program === 'VPS' ? 'Enviada' : 'Enviada à Compassion'}</option>
                         </select>
-                      ) : (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
-                          <span className={`badge stage-${st}`}>
-                            {stageDisplayLabel(st, l.program)}
-                          </span>
-                          {teacher && st === 'pendente' && (
-                            <button
-                              type="button"
-                              className="button primary"
-                              style={{ padding: '6px 10px', minHeight: 34, fontSize: 12 }}
+                      ) : teacher ? (
+                        teacherDone ? (
+                          <span className="badge stage-concluida">Concluída</span>
+                        ) : (
+                          <div className="teacher-stage-wrap">
+                            <select
+                              aria-label={`Entrega da carta ${l.letterCode}`}
+                              className={`status-select stage-${st}`}
+                              value={st}
                               disabled={busy}
-                              onClick={() => onChangeStage(l, 'entrega_conferir')}
+                              onChange={(e) => onChangeStage(l, e.target.value as LetterStage)}
                             >
-                              <Check size={14} /> Marcar entregue
-                            </button>
-                          )}
-                        </div>
+                              <option value="pendente">Pendente</option>
+                              <option value="entrega_conferir">Entregue</option>
+                            </select>
+                            {st === 'entrega_conferir' && (
+                              <small className="awaiting-confirm-note">Aguardando confirmação</small>
+                            )}
+                          </div>
+                        )
+                      ) : (
+                        <span className={`badge stage-${st}`}>
+                          {stageDisplayLabel(st, l.program)}
+                        </span>
                       )}
                     </td>
                     <td>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {(attachedPdf || l.program === 'VPS') && (
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() => onOpenLetterPdf(l, attachedPdf)}
+                            title={attachedPdf ? `Abrir ${attachedPdf.name}` : 'Baixar PDF da carta VPS'}
+                          >
+                            <FileText size={15} /> {attachedPdf ? 'Abrir PDF' : 'PDF VPS'}
+                          </button>
+                        )}
                         <button type="button" className="button" onClick={() => onOpenLetter(l)}>
-                          Abrir
+                          Detalhes
                         </button>
                         <button
                           type="button"

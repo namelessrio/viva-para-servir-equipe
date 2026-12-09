@@ -60,9 +60,14 @@ export function letterStage(status:string):'pendente'|'entrega_conferir'|'confer
 }
 export function canTransition(u:Actor,previous:string,next:string){
  const key=u.username||u.id;
- const canConfer=isDirector(u)||['doje','valeria'].includes(key);
+ const canConfer=isDirector(u)||['doje','doge','valeria','bia'].includes(key);
+ const prevStage=letterStage(previous);
+ const nextStage=letterStage(next);
+ if(u.role==='professor'){
+  if(prevStage==='conferida'||prevStage==='enviada')return false;
+  return ['pendente','entrega_conferir'].includes(nextStage)&&['pendente','em produção','produzida','entrega_conferir'].includes(next);
+ }
  if(next==='enviado'||next==='enviada')return canConfer||(previous==='enviado'&&u.role!=='professor');
- if(u.role==='professor')return (['produzida','entrega_conferir'].includes(previous)&&['produzida','entrega_conferir'].includes(next))||['pendente','em produção','devolvida'].includes(previous)&&['em produção','produzida','entrega_conferir'].includes(next);
  return ['pendente','entrega_conferir','conferida','enviada','em produção','produzida','recebida','em revisão','revisada','devolvida','finalizada'].includes(next);
 }
 export function monday(day:string){const d=new Date(day+'T12:00:00Z');d.setUTCDate(d.getUTCDate()-((d.getUTCDay()+6)%7));return d.toISOString().slice(0,10)}
