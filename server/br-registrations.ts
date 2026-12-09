@@ -536,15 +536,87 @@ export function resolveEffectiveHouseholdCount(reg: Record<string, any>, today: 
   return { household, count, unborn, childCounted, childAutoAdded };
 }
 
+export function inferPpiFromForm(reg: Record<string, any>, today = new Date().toISOString().slice(0, 10)): Record<string, string> {
+  const inferred: Record<string, string> = {};
+  const { household, count } = resolveEffectiveHouseholdCount(reg, today);
+
+  // Q1: Quantos membros a residência familiar tem
+  if (count > 0) inferred['1'] = inferQ1FromHousehold(count);
+
+  // Q2: Algum membro de 5 a 18 anos frequenta escola particular?
+  const childAge = reg.birth ? age(reg.birth, today) : null;
+  const knownAges: number[] = [];
+  let allAgesKnown = household.length > 0;
+  for (const m of household) {
+    const a = m.age !== '' && m.age !== undefined && m.age !== null && !Number.isNaN(Number(m.age))
+      ? Number(m.age)
+      : m.birth
+        ? age(m.birth, today)
+        : null;
+    if (a === null) allAgesKnown = false;
+    else knownAges.push(a);
+  }
+  if (childAge !== null && !knownAges.includes(childAge) && !isChildMarkedUnborn(reg, today)) {
+    knownAges.push(childAge);
+  }
+  const hasSchoolAge = knownAges.some((a) => a >= 5 && a <= 18);
+  const schoolLower = String(reg.schoolName || '').toLowerCase();
+  const isPrivateSchool = /particular|privad|col[eé]gio\s+particular/.test(schoolLower);
+  if (allAgesKnown && knownAges.length > 0 && !hasSchoolAge) {
+    inferred['2'] = 'C'; // Nenhum membro de 5 a 18 anos
+  } else if (hasSchoolAge && isPrivateSchool) {
+    inferred['2'] = 'B'; // Sim
+  } else if (hasSchoolAge && (reg.schoolName || String(reg.childStudies || '').toLowerCase() === 'sim')) {
+    inferred['2'] = 'A'; // Não (escola pública)
+  }
+
+  // Q3: Anos de estudo da Responsável Feminina
+  const fEdu = String(reg.caregiverEducation || '').toLowerCase();
+  const fLit = String(reg.caregiverLiteracy || '').toLowerCase();
+  const noFemale =
+    String(reg.motherLives || '').toLowerCase() === 'não' &&
+    String(reg.guardianIsMother || '').toLowerCase() === 'não' &&
+    /pai|av[oô]|tio/.test(String(reg.guardianRelationship || '').toLowerCase());
+  if (noFemale) inferred['3'] = 'D';
+  else if (fEdu.includes('universit') || fEdu.includes('superior')) inferred['3'] = 'C';
+  else if (fEdu.includes('médio') || fEdu.includes('medio') || fEdu.includes('fundamental')) inferred['3'] = 'B';
+  else if (fLit.includes('analfabet')) inferred['3'] = 'A';
+
+  // Q4 & Q5: Empregados registrados / ocupação principal (a partir da situação de emprego do pai/mãe)
+  const mEmp = String(reg.maleEmployment || '').toLowerCase();
+  const fEmp = String(reg.femaleEmployment || '').toLowerCase();
+  if (mEmp || fEmp) {
+    const regCount = (mEmp.includes('regularmente') ? 1 : 0) + (fEmp.includes('regularmente') ? 1 : 0);
+    if (regCount >= 2) inferred['4'] = 'C';
+    else if (regCount === 1) inferred['4'] = 'B';
+    else if ((mEmp.includes('desempregad') || mEmp.includes('esporadic')) && (!fEmp || fEmp.includes('desempregad') || fEmp.includes('esporadic'))) {
+      inferred['4'] = 'A';
+    } else if ((fEmp.includes('desempregad') || fEmp.includes('esporadic')) && !mEmp) {
+      inferred['4'] = 'A';
+    }
+    if (mEmp.includes('desempregad') && fEmp.includes('desempregad')) {
+      inferred['5'] = 'A';
+    }
+  }
+
+  // Q10: Telefone celular / fixo (a partir do telefone cadastrado)
+  const phoneDigits = String(reg.guardianPhone || reg.motherPhone || reg.fatherPhone || '').replace(/\D/g, '');
+  if (phoneDigits.length >= 10) {
+    inferred['10'] = 'B'; // Tem celular, mas não tem telefone fixo
+  }
+
+  return inferred;
+}
+
 export function resolvePpiAnswers(reg: Record<string, any>, today = new Date().toISOString().slice(0, 10)): Record<string, string> {
   const answers: Record<string, string> = {};
   for (const [k, v] of Object.entries(reg.ppiAnswers || {})) {
     const clean = String(v || '').trim().toUpperCase();
     if (clean) answers[k] = clean;
   }
-  const { count } = resolveEffectiveHouseholdCount(reg, today);
-  if (!answers['1'] && count > 0) {
-    answers['1'] = inferQ1FromHousehold(count);
+  const inferred = inferPpiFromForm(reg, today);
+  for (const [k, v] of Object.entries(inferred)) {
+    if (!answers[k]) answers[k] = v;
   }
   // Legacy Compassion PPI form defaults 0-point 'A' options (Q2, Q4, Q5, Q9) when the core PPI interview answers (Q3, Q6, Q7, Q8, Q10) are present
   const hasCoreInterview = ['3', '6', '7', '8', '10'].every((q) => Boolean(answers[q]));
@@ -577,12 +649,39 @@ function parseMoney(v: unknown): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+export const BR_BENEFIT_OPTIONS = [
+  'Não recebe',
+  'Bolsa Família',
+  'BPC / LOAS',
+  'Auxílio Gás',
+  'Bolsa Família + Auxílio Gás',
+  'Outro benefício',
+];
+
+export function normalizeBenefitName(raw: unknown): string {
+  const s = String(raw ?? '').trim();
+  if (!s) return '';
+  const stripped = s.replace(/^sim\b[\s,:\-–—]*/i, '').trim();
+  if (!stripped) return '';
+  const lower = stripped.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  if (lower === 'nao' || lower === 'nao recebe' || lower === 'nenhum') return '';
+  if (lower === 'bolsa familia') return 'Bolsa Família';
+  if (lower === 'bpc' || lower === 'loas' || lower === 'bpc loas' || lower === 'bpc/loas') return 'BPC / LOAS';
+  if (lower === 'auxilio gas') return 'Auxílio Gás';
+  return stripped;
+}
+
 export function computeBrDerived(reg: Record<string, any>, today: string) {
   const { count: householdCount, unborn, childCounted, childAutoAdded } = resolveEffectiveHouseholdCount(reg, today);
+  const benefitLabel = normalizeBenefitName(reg.governmentBenefitName);
   const benefit = parseMoney(reg.governmentBenefitAmount);
   const net = parseMoney(reg.householdNetIncome);
   const housing = parseMoney(reg.housingPayment);
   const minWage = parseMoney(reg.minimumWage) || DEFAULT_MINIMUM_WAGE;
+  const bothUnemployed =
+    String(reg.maleEmployment || '').toLowerCase().includes('desempregad') &&
+    String(reg.femaleEmployment || '').toLowerCase().includes('desempregad');
+  const possibleDuplicateBenefit = benefit > 0 && net > 0 && Math.abs(benefit - net) < 0.01 && bothUnemployed;
   const grossIncome = Math.round((benefit + net) * 100) / 100;
   const totalIncome = Math.max(0, Math.round((grossIncome - housing) * 100) / 100);
   const perCapita = householdCount > 0 ? Math.round((totalIncome / householdCount) * 100) / 100 : 0;
@@ -639,6 +738,8 @@ export function computeBrDerived(reg: Record<string, any>, today: string) {
     unborn,
     childCounted,
     childAutoAdded,
+    benefitLabel,
+    possibleDuplicateBenefit,
     benefit,
     netIncome: net,
     housing,

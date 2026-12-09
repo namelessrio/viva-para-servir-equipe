@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Download,
@@ -17,6 +17,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  BR_BENEFIT_OPTIONS,
   BR_BREASTFEEDING_OPTIONS,
   BR_CAREGIVER_EDU_OPTIONS,
   BR_CAREGIVER_HEALTH_OPTIONS,
@@ -43,6 +44,8 @@ import {
   PPI_QUESTIONS,
   brToExcelRow,
   computeBrDerived,
+  inferPpiFromForm,
+  normalizeBenefitName,
   resolveHouseholdMembers,
 } from '../server/br-registrations';
 import { download, xlsx } from './spreadsheets';
@@ -177,6 +180,7 @@ export default function BrRegistrationsPanel({
   const [showTest, setShowTest] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [formTab, setFormTab] = useState('id');
+  const dialogRef = useRef<HTMLElement | null>(null);
   const [activating, setActivating] = useState<{ mode: 'br' | 'vps'; reg: Row; classIds: string[]; reason: string } | null>(null);
 
   // Single text-guide state inside modal
@@ -336,14 +340,38 @@ export default function BrRegistrationsPanel({
     setFormTab('id');
   }
 
-  async function saveEditing(e: React.FormEvent) {
-    e.preventDefault();
+  const currentTabIdx = TABS.findIndex((t) => t.id === formTab);
+  const nextTab = currentTabIdx >= 0 && currentTabIdx < TABS.length - 1 ? TABS[currentTabIdx + 1] : null;
+
+  async function saveEditing(e?: React.FormEvent, closeAfter = false) {
+    if (e) e.preventDefault();
     if (!editing) return;
+    // Persist any auto-inferred PPI answers along with explicit ones so they stay saved
+    const mergedPpi = { ...inferPpiFromForm(editing, state.today), ...(editing.ppiAnswers || {}) };
+    const payload = { ...editing, ppiAnswers: mergedPpi };
     const r = await act(
-      { action: 'saveBrRegistration', data: editing },
-      editing.id ? 'Inscrição BR atualizada.' : 'Pré-cadastro BR salvo. Ainda não entra como ativo até ser ativado.'
+      { action: 'saveBrRegistration', data: payload },
+      closeAfter || !nextTab
+        ? editing.id
+          ? 'Inscrição BR salva.'
+          : 'Pré-cadastro BR salvo. Ainda não entra como ativo até ser ativado.'
+        : `Etapa salva! Avançando para "${nextTab.label}".`
     );
-    if (r) setEditing(null);
+    if (!r) return;
+    if (closeAfter || !nextTab) {
+      setEditing(null);
+    } else {
+      const saved = r.record || payload;
+      setEditing({
+        ...br.defaults,
+        minimumWage: saved.minimumWage || String(DEFAULT_MINIMUM_WAGE),
+        ...saved,
+        household: resolveHouseholdMembers(saved, state.today),
+        ppiAnswers: { ...(saved.ppiAnswers || mergedPpi) },
+      });
+      setFormTab(nextTab.id);
+      dialogRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 
   async function confirmActivation(e: React.FormEvent) {
@@ -709,7 +737,7 @@ export default function BrRegistrationsPanel({
 
       {editing && (
         <div className="scrim" onClick={() => setEditing(null)}>
-          <section role="dialog" aria-modal="true" className="dialog" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
+          <section ref={dialogRef} role="dialog" aria-modal="true" className="dialog" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
             <header>
               <div>
                 <small>INSCRIÇÃO BR · {editing.codeBr || br.nextCodeBr}</small>
@@ -1559,59 +1587,145 @@ export default function BrRegistrationsPanel({
                       <span>Entrevistador PPI</span>
                       <input value={editing.ppiInterviewer || ''} onChange={(e) => setField('ppiInterviewer', e.target.value)} />
                     </label>
-                    {PPI_QUESTIONS.map((q) => (
-                      <label className="field wide" key={q.num}>
-                        <span>{q.label}</span>
-                        <select
-                          value={editDerived?.ppiAnswers?.[q.num] || ''}
-                          onChange={(e) =>
-                            setField('ppiAnswers', {
-                              ...(editing.ppiAnswers || {}),
-                              [q.num]: e.target.value,
-                            })
-                          }
-                        >
-                          <option value="">Não respondida</option>
-                          {q.options.map((opt) => (
-                            <option key={opt.code} value={opt.code}>
-                              {opt.label} ({opt.points} pts)
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    ))}
+                    {PPI_QUESTIONS.map((q) => {
+                      const currentCode = editDerived?.ppiAnswers?.[q.num] || '';
+                      const isAuto = !editing.ppiAnswers?.[q.num] && Boolean(currentCode);
+                      return (
+                        <div className="ppi-q-card wide" key={q.num}>
+                          <div className="ppi-q-head">
+                            <strong>{q.label}</strong>
+                            {isAuto && <span className="badge blue">Preenchido automaticamente</span>}
+                          </div>
+                          <div className="ppi-opt-grid" role="radiogroup" aria-label={q.label}>
+                            {q.options.map((opt) => {
+                              const selected = currentCode === opt.code;
+                              return (
+                                <button
+                                  key={opt.code}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={selected}
+                                  className={'ppi-opt-btn' + (selected ? ' selected' : '')}
+                                  onClick={() =>
+                                    setField('ppiAnswers', {
+                                      ...(editing.ppiAnswers || {}),
+                                      [q.num]: selected ? '' : opt.code,
+                                    })
+                                  }
+                                >
+                                  <span className="ppi-opt-code">{opt.code}</span>
+                                  <span className="ppi-opt-text">{opt.label.replace(/^[A-E]\.\s*/, '')}</span>
+                                  <small className="ppi-opt-pts">{opt.points} pts</small>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}
 
               {formTab === 'terms' && (
                 <div className="form-grid">
+                  <div className="notice wide" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6, margin: '0 0 4px' }}>
+                    <strong>Dados sobre Renda Familiar (PPI pág. 1 — Benefício separado da Renda do Trabalho)</strong>
+                    <small>
+                      1) Informe <strong>qual benefício do governo</strong> a família recebe (se tiver) e o valor mensal dele.{' '}
+                      2) Em <strong>Renda Mensal Líquida de todos que trabalham</strong>, coloque <strong>apenas</strong> o que vem de trabalho/salário — <strong>nunca repita</strong> o benefício do governo ali.
+                    </small>
+                    {editDerived?.possibleDuplicateBenefit && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginTop: 4 }}>
+                        <small style={{ color: '#dc2626', fontWeight: 700 }}>
+                          Atenção: a renda do trabalho está igual ao benefício ({fmtMoney(editDerived.benefit)}) com pai e mãe desempregados. O benefício não deve entrar na renda do trabalho!
+                        </small>
+                        <button type="button" className="button" onClick={() => setField('householdNetIncome', '0')}>
+                          Corrigir (zerar renda do trabalho)
+                        </button>
+                      </div>
+                    )}
+                    {editDerived && editDerived.benefit > 0 && !editDerived.benefitLabel && (
+                      <small style={{ color: '#b45309', fontWeight: 700 }}>
+                        Especifique abaixo qual é o benefício do governo (ex.: Bolsa Família, BPC / LOAS) em vez de apenas “sim”.
+                      </small>
+                    )}
+                  </div>
+
                   <label className="field">
-                    <span>Benefício do governo — qual (PPI p.1)</span>
-                    <input value={editing.governmentBenefitName || ''} onChange={(e) => setField('governmentBenefitName', e.target.value)} placeholder="Ex.: Bolsa Família" />
+                    <span>Benefício do Governo — Qual? (se tiver)</span>
+                    <select
+                      value={
+                        BR_BENEFIT_OPTIONS.includes(normalizeBenefitName(editing.governmentBenefitName))
+                          ? normalizeBenefitName(editing.governmentBenefitName)
+                          : normalizeBenefitName(editing.governmentBenefitName)
+                            ? 'Outro benefício'
+                            : editDerived?.benefit
+                              ? 'Outro benefício'
+                              : 'Não recebe'
+                      }
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === 'Não recebe') {
+                          setField('governmentBenefitName', '');
+                          setField('governmentBenefitAmount', '');
+                        } else if (val === 'Outro benefício') {
+                          if (!normalizeBenefitName(editing.governmentBenefitName)) setField('governmentBenefitName', '');
+                        } else {
+                          setField('governmentBenefitName', val);
+                        }
+                      }}
+                    >
+                      {BR_BENEFIT_OPTIONS.map((opt) => (
+                        <option key={opt} value={opt}>{opt}</option>
+                      ))}
+                    </select>
                   </label>
                   <label className="field">
-                    <span>Valor mensal do benefício (R$)</span>
-                    <input value={editing.governmentBenefitAmount || ''} onChange={(e) => setField('governmentBenefitAmount', e.target.value)} />
+                    <span>Nome exato do benefício (se outro / detalhar)</span>
+                    <input
+                      value={normalizeBenefitName(editing.governmentBenefitName)}
+                      onChange={(e) => setField('governmentBenefitName', e.target.value)}
+                      placeholder="Ex.: Bolsa Família, BPC / LOAS (deixe vazio se não recebe)"
+                    />
                   </label>
                   <label className="field">
-                    <span>Total renda mensal líquida de todos que trabalham (R$)</span>
-                    <input value={editing.householdNetIncome || ''} onChange={(e) => setField('householdNetIncome', e.target.value)} />
+                    <span>Valor mensal do Benefício do Governo (R$)</span>
+                    <input
+                      value={editing.governmentBenefitAmount || ''}
+                      onChange={(e) => setField('governmentBenefitAmount', e.target.value)}
+                      placeholder="0,00 (somente se receber benefício)"
+                    />
                   </label>
                   <label className="field">
-                    <span>Aluguel ou prestação da casa própria (R$)</span>
-                    <input value={editing.housingPayment || ''} onChange={(e) => setField('housingPayment', e.target.value)} />
+                    <span>Total Renda Mensal Líquida SOMENTE de quem trabalha (R$)</span>
+                    <input
+                      value={editing.householdNetIncome || ''}
+                      onChange={(e) => setField('householdNetIncome', e.target.value)}
+                      placeholder="0,00 — NÃO incluir benefício do governo aqui"
+                    />
                   </label>
                   <label className="field">
-                    <span>Salário mínimo no mês (R$)</span>
+                    <span>Aluguel ou Prestação da Casa Própria (R$)</span>
+                    <input
+                      value={editing.housingPayment || ''}
+                      onChange={(e) => setField('housingPayment', e.target.value)}
+                      placeholder="0,00"
+                    />
+                  </label>
+                  <label className="field">
+                    <span>Valor do Salário Mínimo no mês (R$)</span>
                     <input value={editing.minimumWage || String(DEFAULT_MINIMUM_WAGE)} onChange={(e) => setField('minimumWage', e.target.value)} />
                   </label>
-                  <div className="field">
-                    <span>Cálculo per capita ({editDerived?.householdCount || 0} moradores)</span>
+                  <div className="notice wide" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 4, margin: '2px 0 6px' }}>
                     <strong>
-                      {fmtMoney(editDerived?.totalIncome || 0)} total · {fmtMoney(editDerived?.perCapita || 0)}/pessoa ({editDerived?.minWagePercent || 0}% do SM)
+                      Fórmula Oficial PPI: {fmtMoney(editDerived?.benefit || 0)} (Benefício) + {fmtMoney(editDerived?.netIncome || 0)} (Trabalho) − {fmtMoney(editDerived?.housing || 0)} (Aluguel) ={' '}
+                      {fmtMoney(editDerived?.totalIncome || 0)} Total
                     </strong>
-                    <small>{editDerived?.incomeBand}</small>
+                    <span>
+                      <strong>Renda Per Capita ({editDerived?.householdCount || 0} moradores): {fmtMoney(editDerived?.perCapita || 0)}/pessoa</strong> ·{' '}
+                      {editDerived?.minWagePercent || 0}% do SM ({editDerived?.incomeBand})
+                    </span>
                   </div>
 
                   {/* Ficha Socioeconômica p.3 */}
@@ -1910,8 +2024,18 @@ export default function BrRegistrationsPanel({
                 <button type="button" className="button" onClick={() => setEditing(null)}>
                   Cancelar
                 </button>
+                {nextTab && (
+                  <button type="button" disabled={busy} className="button" onClick={() => saveEditing(undefined, true)}>
+                    <Save size={15} /> Salvar e fechar
+                  </button>
+                )}
                 <button type="submit" disabled={busy} className="button primary">
-                  <Save size={16} /> {busy ? 'Salvando…' : 'Salvar inscrição BR'}
+                  <Save size={16} />{' '}
+                  {busy
+                    ? 'Salvando…'
+                    : nextTab
+                      ? `Salvar e ir para ${nextTab.label} →`
+                      : 'Salvar e concluir inscrição'}
                 </button>
               </div>
             </form>

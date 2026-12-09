@@ -3,20 +3,25 @@ import { useEffect, useMemo, useState } from 'react';
 import { monthMeetings, teachingDays, monthlyAttendance } from '../server/monthly-attendance';
 import { download, xlsx, readSpreadsheet } from './spreadsheets';
 import { matrixRows, matrixChanges } from './monthly-matrix';
+import ParticipantAvatar from './participant-avatar';
 
 const names = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 
 export default function MonthlyCalendar({
   state,
+  profile = 'daniel',
   act,
   busy,
   toggleAttendance,
+  onOpenPerson,
   review,
 }: {
   state: any;
+  profile?: string;
   act: (b: any, m?: string) => Promise<any>;
   busy: boolean;
   toggleAttendance?: (personId: string, classId: string, day: string, currentMark: any, nextStatus: 'P' | 'F') => void;
+  onOpenPerson?: (p: any) => void;
   review: (rows: any[], name: string) => void;
 }) {
   const [month, setMonth] = useState(state.today.slice(0, 7));
@@ -280,11 +285,23 @@ export default function MonthlyCalendar({
                   <tbody>
                     {data
                       .filter((r) => r.groupId === c.id)
-                      .map((row) => (
+                      .map((row) => {
+                        const personObj = activePeople.find((p: any) => p.id === row.personId) || { id: row.personId, name: row.name };
+                        return (
                         <tr key={row.personId}>
                           <th scope="row">
-                            {row.name}
-                            <small>{row.code}</small>
+                            <button
+                              type="button"
+                              className="person-cell"
+                              style={{ minWidth: 185 }}
+                              onClick={() => onOpenPerson?.(personObj)}
+                            >
+                              <ParticipantAvatar person={personObj} profile={profile} />
+                              <span>
+                                <strong>{row.name}</strong>
+                                <small>{row.code}</small>
+                              </span>
+                            </button>
                           </th>
                           {row.days.map((d: any) => {
                             const isPastOrToday = d.day <= state.today;
@@ -324,7 +341,8 @@ export default function MonthlyCalendar({
                           </td>
                           <td>{row.percentage === null ? '—' : row.percentage + '%'}</td>
                         </tr>
-                      ))}
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>

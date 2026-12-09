@@ -494,11 +494,17 @@ export async function buildOfficialBrPacketBytes(
       drawFit(p, m.relationship || '', 359.8, y + 0.4, 180, font, 8, rgb);
     });
 
-    if (reg.governmentBenefitName) drawFit(p, reg.governmentBenefitName, 187.1, 269.9, 195, font, 8, rgb);
-    if (d.benefit > 0) drawFit(p, fmtMoneyBr(d.benefit), 476.2, 269.8, 70, font, 8, rgb);
-    if (d.netIncome > 0) drawFit(p, fmtMoneyBr(d.netIncome), 476.2, 252.4, 70, font, 8, rgb);
-    if (d.housing > 0) drawFit(p, fmtMoneyBr(d.housing), 476.2, 236.0, 70, font, 8, rgb);
-    if (d.benefit > 0 || d.netIncome > 0 || d.housing > 0) {
+    // Dados sobre Renda familiar (Benefício do Governo separado da Renda Mensal Líquida do Trabalho)
+    const hasBenefit = d.benefit > 0 || Boolean(d.benefitLabel);
+    if (d.benefitLabel) {
+      drawFit(p, d.benefitLabel, 187.1, 269.9, 195, font, 8.2, rgb);
+    } else if (!hasBenefit && (d.netIncome > 0 || d.housing > 0)) {
+      drawFit(p, 'Não recebe', 187.1, 269.9, 195, font, 8.0, rgb);
+    }
+    if (hasBenefit || d.netIncome > 0 || d.housing > 0) {
+      drawFit(p, fmtMoneyBr(d.benefit), 476.2, 269.8, 70, font, 8, rgb);
+      drawFit(p, fmtMoneyBr(d.netIncome), 476.2, 252.4, 70, font, 8, rgb);
+      drawFit(p, fmtMoneyBr(d.housing), 476.2, 236.0, 70, font, 8, rgb);
       drawFit(p, fmtMoneyBr(d.totalIncome), 476.1, 219.6, 70, font, 8, rgb);
       if (d.householdCount > 0) drawFit(p, fmtMoneyBr(d.perCapita), 476.1, 203.7, 70, font, 8, rgb);
     }

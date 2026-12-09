@@ -11,6 +11,7 @@ import GiftPanel from './gift-panel';
 import BrRegistrationsPanel from './br-registrations-panel';
 import ProfileUpdatesPanel from './profile-updates-panel';
 import LettersPanel,{type LetterStage,stageDisplayLabel} from './letters-panel';
+import AttendancePanel from './attendance-panel';
 import {downloadLetter} from './letter-download';
 import MonthlyCalendar from './monthly-calendar';
 import {cancelledDay} from '../server/monthly-attendance';
@@ -122,57 +123,9 @@ export default function VpsApp(){
  const contactsUrl=(classId='')=>'/?view=contacts&group='+encodeURIComponent(classId)+'&profile='+encodeURIComponent(profile);
  async function participantDocument(p:Row,kind:string){try{if(kind==='schedule')await downloadParticipantSchedule(p,cs);else await downloadAuthorization(p,cs,s.today,kind==='termWord'?'word':'pdf');setToast('Documento gerado.')}catch(e:any){setToast(e.message)}}
  function workshopAction(p:Row,fromId:string){setModal({mode:'workshop',data:{personId:p.id,fromId,toId:'',reason:''}})}
- const visibleAttendanceClasses=cs.filter(c=>!attendanceType||(attendanceType==='regular'?c.type==='regular':['oficina','regular_jiu'].includes(c.type)));
- const attendanceRowView=(p:Row,c:Row)=>{
-  const current=ats.find(a=>a.personId===p.id&&a.classId===c.id&&a.day===activeDay&&Number(a.slot||1)===slot),m=c.id===group?mark(p.id):current||{status:'',reason:''};
-  const key=p.id+':'+c.id+':'+activeDay+':'+slot;
-  const isCancelled=cancelledDay(activeDay,c.id,s.noProject);
-  const effectiveStatus=m.status||'';
-  const nextToggle: 'P'|'F'=effectiveStatus==='P'?'F':'P';
-  if(isCancelled){
-   return <article key={p.id+':'+c.id} className="att-row"><div className="att-info"><strong>{p.name}</strong><small>{code(p)} · Sem atividade ({isCancelled.reason})</small></div></article>;
-  }
-  return <article key={p.id+':'+c.id} className="att-row">
-   <div className="att-main">
-    <button type="button" className="att-person" onClick={()=>openPerson(p)}>
-     <strong>{p.name}</strong>
-     <small>{code(p)}{!selectedClass?' · '+c.name:''}</small>
-    </button>
-    <div className="att-controls">
-     <button
-      type="button"
-      disabled={!perm('attendance','save')||savingMarks[key]==='saving'}
-      className={'att-pf-toggle '+(effectiveStatus==='P'?'is-p':effectiveStatus==='F'?'is-f':effectiveStatus==='JF'?'is-jf':'is-open')}
-      aria-label={`${p.name}: ${effectiveStatus||'sem marcação'} (toque para mudar para ${nextToggle})`}
-      onClick={()=>{
-       setMarks(prev=>{const next={...prev};delete next[p.id];return next});
-       instantMark(p,current,c.id,activeDay,slot,nextToggle,m.reason||'');
-      }}
-     >
-      {effectiveStatus==='P'?'P':effectiveStatus==='F'?'F':effectiveStatus==='JF'?'JF':'P / F'}
-     </button>
-     {perm('attendance','save')&&<button
-      type="button"
-      className={'att-jf-btn '+(effectiveStatus==='JF'?'selected':'')}
-      title="Falta justificada (JF)"
-      onClick={()=>{
-       if(!group){setGroup(c.id);setMarks({[p.id]:{...current,status:'JF',reason:current?.reason||''}})}
-       else changeMark(p.id,'status',effectiveStatus==='JF'?'F':'JF');
-      }}
-     >JF</button>}
-    </div>
-   </div>
-   {(savingMarks[key]||effectiveStatus==='JF')&&<div className="att-sub">
-    {savingMarks[key]&&<span className="save-status" role="status">{savingMarks[key]==='saving'?'Salvando…':savingMarks[key]==='saved'?'Salvo':savingMarks[key]==='error'?'Não salvo · tente novamente':''}</span>}
-    {effectiveStatus==='JF'&&group&&<input className="reason" placeholder="Justificativa obrigatória para JF" value={m.reason||''} disabled={!perm('attendance','save')} onChange={e=>changeMark(p.id,'reason',e.target.value)}/>}
-   </div>}
-  </article>;
- }
  const attendanceRows=activePeople.filter(p=>p.classIds.includes(group));
  const activeDay=slot===1?day:day2;
  const existingMark=(personId:string)=>ats.find(a=>a.personId===personId&&a.classId===group&&a.day===activeDay&&a.slot===slot);
- const mark=(personId:string)=>marks[personId]||existingMark(personId)||{status:'',reason:''};
- const changeMark=(id:string,key:string,v:string)=>setMarks(m=>({...m,[id]:{...mark(id),[key]:v}}));
  async function saveAttendance(){const entries=attendanceRows.filter(p=>marks[p.id]?.status).map(p=>({personId:p.id,status:marks[p.id].status,reason:marks[p.id].reason||'',version:existingMark(p.id)?.version}));if(!entries.length){setToast('Faça ao menos uma marcação antes de salvar.');return}const r=await act({action:'attendance',classId:group,day:activeDay,slot,entries},'Frequência salva. O histórico anterior permanece na auditoria.');if(r)setMarks({})}
  const attendanceTable=(rows:Row[])=><div className="table-wrap attendance-list"><table><thead><tr><th>Data</th><th>Participante</th><th>Turma</th><th>Presença</th></tr></thead><tbody>{rows.map(a=>{const key=a.personId+':'+a.classId+':'+a.day+':'+(a.slot||1),status=s.replacements.some((r:Row)=>r.regularId===a.id)?'P':a.status;return <tr key={a.id}><td>{date(a.day)}{a.slot===2&&<small>2º atendimento</small>}</td><td><button className="person-cell" onClick={()=>openPerson(person(a.personId))}><ParticipantAvatar person={person(a.personId)} profile={profile}/><span><strong>{person(a.personId).name}</strong><small>{code(person(a.personId))}</small></span></button></td><td>{className(a.classId)}</td><td>{dir&&status==='F'?<button className="instant-mark" disabled={savingMarks[key]==='saving'} aria-label={'Marcar presença de '+person(a.personId).name+' em '+date(a.day)} onClick={()=>instantMark(person(a.personId),a,a.classId,a.day,a.slot||1,'P')}>F</button>:<Badge color={status==='P'?'green':status==='JF'?'amber':'red'}>{status}</Badge>}<span className="save-status">{savingMarks[key]==='saving'?'Salvando…':savingMarks[key]==='saved'?'Salvo':savingMarks[key]==='error'?'Não salvo':''}</span></td></tr>})}</tbody></table>{!rows.length&&<Empty>Nenhuma frequência neste recorte.</Empty>}</div>;
  const listToolbar=<div className="filters"><label className="search"><Search size={18}/><input placeholder="Buscar por nome ou código" value={search} onChange={e=>setSearch(e.target.value)}/></label><select aria-label="Modalidade" value={program} onChange={e=>setProgram(e.target.value)}><option value="">Todas as modalidades</option><option value="BR">BR</option><option value="Sobrevivência">Atendimento no lar</option><option value="VPS">VPS</option></select><select aria-label="Turma" value={group} onChange={e=>setGroup(e.target.value)}><option value="">Todas as turmas</option>{cs.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></div>;
@@ -195,8 +148,8 @@ export default function VpsApp(){
  {nav==='classDetail'&&<ClassWorkspace state={s} groupId={group} profile={profile} edit={c=>edit('classes',c)} openPerson={openPerson} openAttendance={()=>{setNav('attendance');setMarks({})}} changeEnrollment={workshopAction} act={act} busy={busy} contactsUrl={contactsUrl(group)}/>}
  {nav==='contacts'&&perm('contacts')&&<ContactsPage state={s} profile={profile} initialGroup={group} request={request}/>}
  {nav==='schedule'&&<ScheduleBoard state={s} dir={dir} busy={busy} contactsUrl={contactsUrl} onOpenClass={cid=>{go('classDetail');setGroup(cid)}} onOpenAttendance={cid=>{go('attendance');setGroup(cid)}} onReapply={async()=>{const r=await act({action:'applySchedule'},'Horário atualizado sem alterar matrículas ou históricos.');if(r)setToast(`${r.updated} turmas atualizadas; ${r.created} adicionadas; ${r.preserved} turmas fora do arquivo preservadas.`)}}/>}
- {nav==='reports'&&<MonthlyCalendar state={s} act={act} busy={busy} toggleAttendance={(personId,classId,markDay,currentMark,nextStatus)=>instantMark(person(personId),currentMark,classId,markDay,1,nextStatus,currentMark?.reason||'')} review={(rows,name)=>{go('imports');setImportKind('attendance');setFileName(name);setImportRows(rows);setPreview(null)}}/>}
- {nav==='attendance'&&<section className="card attendance-card"><div className="filters"><Field label="Atividades"><select value={attendanceType} onChange={e=>{setAttendanceType(e.target.value);setGroup('');setMarks({});setSlot(1)}}><option value="">Todas as atividades</option><option value="regular">Turmas regulares · A a H</option><option value="oficina">Oficinas</option></select></Field><Field label="Turma"><select value={group} onChange={e=>{setGroup(e.target.value);setSlot(1);setMarks({})}}><option value="">Todas as turmas</option>{visibleAttendanceClasses.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></Field><Field label="Data da chamada"><input type="date" max={s.today} value={day} onChange={e=>{setDay(e.target.value);setMarks({})}}/></Field>{selectedClass?.type==='lar'&&<><Field label="Data do 2º atendimento"><input type="date" max={s.today} value={day2} onChange={e=>{setDay2(e.target.value);setMarks({})}}/></Field><Field label="Lançar em"><select value={slot} onChange={e=>{setSlot(+e.target.value);setMarks({})}}><option value={1}>1º atendimento</option><option value={2}>2º atendimento</option></select></Field></>}<a className="button" href={contactsUrl(group)} target="_blank" rel="noopener noreferrer"><Users size={17}/>Contatos</a></div><div className="attendance-summary"><div><h2>{selectedClass?.name||'Todas as turmas'}</h2><p>{date(activeDay)} · Toque no botão <strong>P / F</strong> para alternar presença e falta automaticamente.</p></div></div><div className="att-list">{(selectedClass?[selectedClass]:visibleAttendanceClasses).flatMap(c=>activePeople.filter(p=>p.classIds.includes(c.id)).sort((a,b)=>a.name.localeCompare(b.name,'pt-BR')).map(p=>attendanceRowView(p,c)))}</div>{selectedClass&&perm('attendance','save')&&Object.values(marks).some((m:any)=>m?.status==='JF')&&<div className="sticky-save"><span>P e F salvam na hora. Clique abaixo para gravar justificativas de JF.</span><button disabled={busy} className="button primary" onClick={saveAttendance}><Save size={17}/>{busy?'Salvando…':'Salvar justificativas JF'}</button></div>}</section>}
+ {nav==='reports'&&<MonthlyCalendar state={s} profile={profile} act={act} busy={busy} onOpenPerson={openPerson} toggleAttendance={(personId,classId,markDay,currentMark,nextStatus)=>instantMark(person(personId),currentMark,classId,markDay,1,nextStatus,currentMark?.reason||'')} review={(rows,name)=>{go('imports');setImportKind('attendance');setFileName(name);setImportRows(rows);setPreview(null)}}/>}
+ {nav==='attendance'&&<AttendancePanel state={s} profile={profile} busy={busy} canSave={perm('attendance','save')} group={group} setGroup={setGroup} day={day} setDay={setDay} day2={day2} setDay2={setDay2} slot={slot} setSlot={setSlot} attendanceType={attendanceType} setAttendanceType={setAttendanceType} marks={marks} setMarks={setMarks} savingMarks={savingMarks} contactsUrl={contactsUrl} onOpenPerson={openPerson} onInstantMark={instantMark} onSaveJf={saveAttendance}/>}
  {nav==='letters'&&<LettersPanel state={s} profile={profile} busy={busy} canConfer={canConferLetters} teacher={teacher} letterProgram={letterProgram} setLetterProgram={setLetterProgram} statusFilter={status} setStatusFilter={setStatus} group={group} setGroup={setGroup} search={search} setSearch={setSearch} onOpenPerson={openPerson} onOpenLetter={l=>setModal({mode:'letter',data:l})} onImport={()=>{go('imports');setImportKind('letters');setPreview(null);setImportRows([]);setFileName('')}} onChangeStage={setLetterStage} onBulkApply={applyBulkLetterStage} onToast={setToast}/>}
  {nav==='health'&&<section className="card">{perm('health','import')&&<div className="section-head"><h2>Acompanhamento médico</h2><button className="button primary" onClick={()=>{go('imports');setImportKind('health');setPreview(null);setImportRows([]);setFileName('')}}><Upload size={17}/>Importar Excel ou PDF</button></div>}<div className="notice"><ShieldCheck size={18}/>Dados de saúde disponíveis somente aos perfis autorizados. Anexos seguem a mesma regra de acesso.</div><div className="table-wrap"><table><thead><tr><th>Participante</th><th>Atendimento</th><th>Profissional</th><th>Situação</th><th>Retorno</th><th></th></tr></thead><tbody>{s.health.map((h:Row)=><tr key={h.id}><td><button className="person-cell" onClick={()=>openPerson(person(h.personId))}><ParticipantAvatar person={person(h.personId)} profile={profile}/><span><strong>{person(h.personId).name}</strong><small>{code(person(h.personId))}</small></span></button></td><td>{h.type}<small>{date(h.day)}</small></td><td>{h.professional}</td><td><Badge color="green">{h.status}</Badge></td><td>{date(h.nextDay)}</td><td><button className="button" onClick={()=>setModal({mode:'health',data:h})}>Ver atendimento</button></td></tr>)}</tbody></table>{!s.health.length&&<Empty>Nenhum atendimento registrado.</Empty>}</div></section>}
  {nav==='gifts'&&perm('gifts')&&<GiftPanel state={s} busy={busy} act={act} profile={profile} request={request} importFile={()=>{go('imports');setImportKind('gifts');setPreview(null);setImportRows([]);setFileName('')}}/>}
