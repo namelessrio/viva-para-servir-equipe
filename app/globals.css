@@ -494,3 +494,9 @@ tbody tr{transition:background .14s ease}
 :root[data-theme="dark"] .chip-preset.active{background:#7c52c9;border-color:#9d76f2;color:#fff}
 :root[data-theme="dark"] .class-chip.active{background:rgba(157,118,242,.2);border-color:#9d76f2;color:#ddd6fe}
 :root[data-theme="dark"] .lar-date-input.filled{background:#14332a;border-color:#228765;color:#6ee7b7}
+
+/* Direct clickable WhatsApp link inside participant profile */
+.wa-phone-list{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+.wa-phone-link{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:#dcfce7;border:1.5px solid #22c55e;color:#15803d !important;font-weight:700;font-size:13.5px;text-decoration:none;transition:transform .14s ease,filter .14s ease,box-shadow .14s ease}
+.wa-phone-link:hover{transform:translateY(-1px);filter:brightness(.96);box-shadow:0 4px 12px rgba(22,163,74,.22)}
+:root[data-theme="dark"] .wa-phone-link{background:#14332a;border-color:#228765;color:#6ee7b7 !important}
