@@ -675,9 +675,9 @@ export default function LettersPanel({
                             type="button"
                             className="button"
                             onClick={() => onOpenLetterPdf(l, attachedPdf)}
-                            title={attachedPdf ? `Abrir ${attachedPdf.name}` : 'Baixar PDF da carta VPS'}
+                            title={attachedPdf ? `Baixar carta ${attachedPdf.name}` : 'Baixar carta VPS'}
                           >
-                            <FileText size={15} /> {attachedPdf ? 'Abrir PDF' : 'PDF VPS'}
+                            <FileText size={15} /> Abrir Carta
                           </button>
                         )}
                         <button type="button" className="button" onClick={() => onOpenLetter(l)}>
