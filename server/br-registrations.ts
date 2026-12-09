@@ -1,16 +1,16 @@
 import { age } from './policy';
 
 export const PPI_WEIGHTS: Record<string, Record<string, number>> = {
-  '1': { A: 0, B: 6, C: 11, D: 18, E: 29 },
-  '2': { A: 0, B: 5, C: 9 },
-  '3': { A: 0, B: 2, C: 5, D: 9 },
-  '4': { A: 0, B: 4, C: 8, D: 12 },
-  '5': { A: 0, B: 4, C: 8 },
-  '6': { A: 0, B: 2, C: 6 },
-  '7': { A: 0, B: 2, C: 3, D: 7 },
-  '8': { A: 0, B: 5, C: 9 },
-  '9': { A: 0, B: 4, C: 8 },
-  '10': { A: 0, B: 5, C: 10 },
+  '1': { A: 0, B: 6, C: 11, D: 17, E: 20 },
+  '2': { A: 0, B: 5, C: 7 },
+  '3': { A: 0, B: 2, C: 8, D: 8 },
+  '4': { A: 0, B: 4, C: 13 },
+  '5': { A: 0, B: 8 },
+  '6': { A: 0, B: 2, C: 5, D: 7, E: 11 },
+  '7': { A: 0, B: 2, C: 3, D: 4, E: 5 },
+  '8': { A: 0, B: 5, C: 10 },
+  '9': { A: 0, B: 7 },
+  '10': { A: 0, B: 5, C: 6, D: 11 },
 };
 
 export const PPI_QUESTIONS: Array<{
@@ -20,100 +20,203 @@ export const PPI_QUESTIONS: Array<{
 }> = [
   {
     num: '1',
-    label: '1. Quantos moradores vivem na residência?',
+    label: '1. Quantos membros a sua residência familiar tem?',
     options: [
-      { code: 'A', label: 'A — 5 ou mais moradores', points: 0 },
-      { code: 'B', label: 'B — 4 moradores', points: 6 },
-      { code: 'C', label: 'C — 3 moradores', points: 11 },
-      { code: 'D', label: 'D — 2 moradores', points: 18 },
-      { code: 'E', label: 'E — 1 morador', points: 29 },
+      { code: 'A', label: 'A. Cinco ou mais', points: 0 },
+      { code: 'B', label: 'B. Quatro', points: 6 },
+      { code: 'C', label: 'C. Três', points: 11 },
+      { code: 'D', label: 'D. Dois', points: 17 },
+      { code: 'E', label: 'E. Um', points: 20 },
     ],
   },
   {
     num: '2',
-    label: '2. Material predominante das paredes / moradia',
+    label: '2. Algum membro de sua residência familiar que tem entre 5 e 18 anos frequenta escola particular ou educação infantil particular?',
     options: [
-      { code: 'A', label: 'A — Alvenaria simples / madeira / taipa', points: 0 },
-      { code: 'B', label: 'B — Alvenaria revestida padrão', points: 5 },
-      { code: 'C', label: 'C — Acabamento completo superior', points: 9 },
+      { code: 'A', label: 'A. Não', points: 0 },
+      { code: 'B', label: 'B. Sim', points: 5 },
+      { code: 'C', label: 'C. Nenhum membro de 5 a 18 anos', points: 7 },
     ],
   },
   {
     num: '3',
-    label: '3. Quantos banheiros existem na residência?',
+    label: '3. Quantos anos de estudo tem a Responsável Feminina da sua residência familiar?',
     options: [
-      { code: 'A', label: 'A — Nenhum ou compartilhado', points: 0 },
-      { code: 'B', label: 'B — 1 banheiro exclusivo', points: 2 },
-      { code: 'C', label: 'C — 2 banheiros', points: 5 },
-      { code: 'D', label: 'D — 3 ou mais banheiros', points: 9 },
+      { code: 'A', label: 'A. Três anos ou menos', points: 0 },
+      { code: 'B', label: 'B. De quatro a onze anos', points: 2 },
+      { code: 'C', label: 'C. Doze anos ou mais', points: 8 },
+      { code: 'D', label: 'D. Não há nenhuma Responsável Feminina', points: 8 },
     ],
   },
   {
     num: '4',
-    label: '4. Escoamento sanitário / esgoto',
+    label: '4. Quantos membros da sua residência familiar trabalham como empregados registrados, funcionários públicos ou nas forças armadas?',
     options: [
-      { code: 'A', label: 'A — Fossa rudimentar / vala / sem rede', points: 0 },
-      { code: 'B', label: 'B — Fossa séptica', points: 4 },
-      { code: 'C', label: 'C — Rede coletora de esgoto', points: 8 },
-      { code: 'D', label: 'D — Rede coletora completa + drenagem', points: 12 },
+      { code: 'A', label: 'A. Nenhum', points: 0 },
+      { code: 'B', label: 'B. Um', points: 4 },
+      { code: 'C', label: 'C. 2 ou mais', points: 13 },
     ],
   },
   {
     num: '5',
-    label: '5. A família possui geladeira / freezer?',
+    label: '5. Quantos membros da sua residência familiar exercem ocupação principal como: dirigentes em geral, profissionais das ciências e das artes, técnicos de nível médio, ou trabalhadores de serviços administrativos?',
     options: [
-      { code: 'A', label: 'A — Não possui ou apenas geladeira simples', points: 0 },
-      { code: 'B', label: 'B — Geladeira duplex', points: 4 },
-      { code: 'C', label: 'C — Geladeira + freezer', points: 8 },
+      { code: 'A', label: 'A. Nenhum', points: 0 },
+      { code: 'B', label: 'B. Um ou mais', points: 8 },
     ],
   },
   {
     num: '6',
-    label: '6. A família possui máquina de lavar roupa?',
+    label: '6. Quantos cômodos a sua residência familiar tem?',
     options: [
-      { code: 'A', label: 'A — Não possui', points: 0 },
-      { code: 'B', label: 'B — Tanquinho / semiautomática', points: 2 },
-      { code: 'C', label: 'C — Máquina automática', points: 6 },
+      { code: 'A', label: 'A. De um a quatro', points: 0 },
+      { code: 'B', label: 'B. Cinco', points: 2 },
+      { code: 'C', label: 'C. Seis', points: 5 },
+      { code: 'D', label: 'D. Sete', points: 7 },
+      { code: 'E', label: 'E. Oito ou mais', points: 11 },
     ],
   },
   {
     num: '7',
-    label: '7. Quantas televisões há na residência?',
+    label: '7. Como o esgoto da sua residência familiar é descartado?',
     options: [
-      { code: 'A', label: 'A — Nenhuma', points: 0 },
-      { code: 'B', label: 'B — 1 TV', points: 2 },
-      { code: 'C', label: 'C — 2 TVs', points: 3 },
-      { code: 'D', label: 'D — 3 ou mais TVs', points: 7 },
+      { code: 'A', label: 'A. Vala, outra forma, ou sem sanitário', points: 0 },
+      { code: 'B', label: 'B. Fossa rudimentar, ou direto para rio, lago ou mar', points: 2 },
+      { code: 'C', label: 'C. Fossa séptica não ligada à rede coletora de esgoto ou pluvial', points: 3 },
+      { code: 'D', label: 'D. Fossa séptica ligada à rede coletora de esgoto ou pluvial', points: 4 },
+      { code: 'E', label: 'E. Ligação direta à rede coletora de esgoto ou pluvial', points: 5 },
     ],
   },
   {
     num: '8',
-    label: '8. A família possui telefone celular / internet?',
+    label: '8. A sua residência familiar possui refrigerador ou geladeira?',
     options: [
-      { code: 'A', label: 'A — Sem celular / acesso limitado', points: 0 },
-      { code: 'B', label: 'B — Celular pré-pago / básico', points: 5 },
-      { code: 'C', label: 'C — Smartphone + internet fixa', points: 9 },
+      { code: 'A', label: 'A. Não', points: 0 },
+      { code: 'B', label: 'B. Sim, de uma porta', points: 5 },
+      { code: 'C', label: 'C. Sim, de duas portas (geladeira com freezer)', points: 10 },
     ],
   },
   {
     num: '9',
-    label: '9. A família possui computador / notebook?',
+    label: '9. A sua residência familiar possui uma máquina de lavar roupa?',
     options: [
-      { code: 'A', label: 'A — Não possui', points: 0 },
-      { code: 'B', label: 'B — 1 computador', points: 4 },
-      { code: 'C', label: 'C — 2 ou mais computadores', points: 8 },
+      { code: 'A', label: 'A. Não', points: 0 },
+      { code: 'B', label: 'B. Sim', points: 7 },
     ],
   },
   {
     num: '10',
-    label: '10. A família possui veículo (moto ou carro)?',
+    label: '10. A sua residência familiar possui linha de telefone fixo e/ou telefone celular(es)?',
     options: [
-      { code: 'A', label: 'A — Não possui', points: 0 },
-      { code: 'B', label: 'B — Possui motocicleta', points: 5 },
-      { code: 'C', label: 'C — Possui automóvel', points: 10 },
+      { code: 'A', label: 'A. Nenhum', points: 0 },
+      { code: 'B', label: 'B. Tem celular, mas não tem telefone fixo', points: 5 },
+      { code: 'C', label: 'C. Tem telefone fixo, mas não tem celular', points: 6 },
+      { code: 'D', label: 'D. Tem ambos', points: 11 },
     ],
   },
 ];
+
+export const BR_LIKES_OPTIONS = [
+  'Arte ou Desenho', 'Jogos com Bola', 'Beisebol', 'Basquete', 'Ciclismo', 'Bate palmas no ritmo',
+  'Dançar', 'Bonecas', 'Jogos em grupo', 'Esconde-Esconde', 'Cinco-Marias', 'Pular',
+  'Ouvir histórias', 'Bolas de Gude', 'Música', 'Instrumento Musical', 'Pingue-Pongue', 'Brincar de Casinha',
+  'Leitura', 'Brincar de Rolar a Bola', 'Bambolê', 'Corrida', 'Pronunciar Palavras', 'Esportes',
+  'Contar Histórias', 'Natação', 'Brincar de Jogar a Bola', 'Carros de brinquedo', 'Críquete', 'Pular Corda',
+  'Futebol', 'Vôlei ou Handebol', 'Canto', 'Caminhar', 'Juntar as palavras de uma frase',
+];
+
+export const BR_DUTIES_OPTIONS = [
+  'Não há Tarefas Domésticas - Muito Jovem', 'Cuidar dos Animais', 'Comprar e Vender no Mercado/Feira',
+  'Transporte de Água', 'Cuidar de Crianças', 'Limpeza',
+  'Jardinagem / Agricultura', 'Recolher Lenha', 'Ajudar na Cozinha',
+  'Arrumar as camas', 'Levar Recados', 'Costurar',
+  'Ensinar Outros', 'Lavar Roupas',
+];
+
+export const BR_PROJECT_ACTIVITIES_OPTIONS = [
+  'Criança Frequenta as Atividades do Projeto com Seus Responsáveis', 'Dança ou Teatro',
+  'Fazer Artes e Trabalhos Manuais', 'Viagem de Campo / Excursões',
+  'Aprender sobre Deus', 'Aprender Novas Habilidades Vocacionais', 'Ouvir Histórias Bíblicas',
+  'Participar das Atividades de Voluntariado', 'Brincadeiras de Jogos', 'Praticando Esportes',
+  'Cantar Músicas', 'Lanche/Hora da Refeição', 'Passar tempo com os Amigos',
+];
+
+export const BR_SUBJECTS_OPTIONS = [
+  'Arte', 'Negócios', 'Tecnologia / Computação',
+  'Saúde', 'História', 'Língua Estrangeira',
+  'Matemática', 'Música', 'Educação física',
+  'Rimas / Poesia', 'Ciências', 'Estudos sociais',
+  'Economia', 'Literatura', 'Leitura',
+];
+
+export const BR_NOT_ENROLLED_REASONS = [
+  'Menor', 'Criança está Trabalhando', 'Finanças Necessárias não Disponíveis',
+  'Completou o Ensino Planejado', 'Aguardando Vaga na Escola', 'Desistiu mas Frequentando Atividades do Projeto',
+  'Problemas de Saúde', 'Sem Opção Apropriada Disponível', 'Aguardando Resultados de Testes/Exames de Admissão',
+  'Outro',
+];
+
+export const BR_VOCATIONAL_OPTIONS = [
+  'Não Matriculado', 'Agricultura', 'Arquitetura/Projeto', 'Arte / Design',
+  'Mecânico/Automotivo', 'Negócios/Administração', 'Culinária / Serviços de Alimentação', 'Negócios têxteis',
+  'Estudos de Comunicação', 'Tecnologia da computação', 'Construção / Comerciante', 'Cosméticos',
+  'Elétrica/Eletrônica', 'Hospitalidade/Hotel/Turismo', 'Programa de Geração de Renda no Projeto', 'Industrial/Produção/Fabricação',
+  'Paramédicos/Medicina/Serviços de Saúde', 'Telecomunicação', 'Transporte / Motorista', 'Outro',
+];
+
+export const BR_MAJOR_OPTIONS = [
+  'Não Matriculado', 'Contabilidade / Finanças', 'Agricultura', 'Arquitetura', 'Arte / Design', 'Biologia', 'Empresas / Gestão / Comércio', 'Estudos de Comunicação',
+  'Desenvolvimento de Comunidade', 'Criminologia / Aplicação da Lei', 'Economia', 'Educação', 'Engenharia', 'Meio Ambiente', 'Artes Plásticas', 'Governo / Ciência Política',
+  'História', 'Tecnologia da Informação', 'Língua Estrangeira', 'Direito', 'Matemática', 'Medicina / Serviços de Saúde', 'Enfermagem', 'Hospitalidade/Gestão de Hotel/Artes Culinárias',
+  'Psicologia', 'Vendas e marketing', 'Ciências', 'Sociologia / Ciências Sociais', 'Teologia / Estudos Cristãos', 'Turismo', 'Transporte', 'Outro',
+];
+
+export const BR_RELIGION_OPTIONS = [
+  'Animista/Tribal/Ancestral', 'Budista', 'Católico', 'Cristão', 'Hindu', 'Judeu', 'Mórmon', 'Muçulmano', 'Protestante', 'Nenhum', 'Outro',
+];
+
+export const BR_FAMILY_RELIGION_OPTIONS = [
+  'Animista / Tribal / Ancestral', 'Budista', 'Católico', 'Cristão', 'Hindu', 'Judeu', 'Mórmon', 'Muçulmano', 'Protestante', 'Tribal', 'Nenhum', 'Outro',
+];
+
+export const BR_CHRISTIAN_ACTIVITIES_OPTIONS = [
+  'Igreja/Escola Dominical', 'Grupo de Jovens', 'Escola Bíblica', 'Acampamento', 'Escola Bíblica de Férias', 'Coral', 'Só frequenta o Projeto',
+];
+
+export const BR_DISABILITIES_OPTIONS = [
+  'Braço Esquerdo Deficiente', 'Mão Esquerda Deficiente', 'Perna Esquerda Deficiente', 'Pé Esquerdo Deficiente',
+  'Braço Direito Deficiente', 'Mão Direita Deficiente', 'Perna Direita Deficiente', 'Pé Direito Deficiente',
+  'Deficiência na Coluna', 'Deficiência Auditiva', 'Surdo',
+  'Deficiência Visual', 'Cego', 'Deficiência na Fala', 'Mudo',
+];
+
+export const BR_CHRONIC_OPTIONS = [
+  'Asma', 'Câncer', 'Fibrose Cística', 'Paralisia Cerebral', 'Diabetes', 'Epilepsia',
+  'Cardiopatia', 'Espinha Bífida', 'Escoliose', 'Poliomielite (Paralisia Infantil)', 'Outro',
+];
+
+export const BR_MENTAL_OPTIONS = [
+  'Déficit de Atenção/Hiperatividade (TDAH)', 'Autismo', 'Depressão', 'Síndrome de Down',
+  'Distúrbios Emocionais/Comportamentais', 'Distúrbio Alcoólico Fetal', 'Dificuldades de Aprendizagem', 'Atraso Mental',
+  'Lesão Cerebral Traumática', 'Transtorno Bipolar',
+];
+
+export const BR_MARITAL_OPTIONS = [
+  'Casados',
+  'Foram casados e agora estão separados por falecimento',
+  'Nunca Foram Casados',
+  'Eram Casados, Agora Divorciados ou Permanentemente Separados',
+  'Desconhecido',
+];
+
+export const BR_EMPLOYMENT_MALE_OPTIONS = ['Regularmente Empregado', 'Esporadicamente Empregado', 'Desempregado'];
+export const BR_EMPLOYMENT_FEMALE_OPTIONS = ['Regularmente Empregada', 'Esporadicamente Empregada', 'Desempregada'];
+export const BR_LITERACY_OPTIONS = ['Analfabeto', 'Nível I', 'Nível II', 'Nível III'];
+export const BR_CAREGIVER_EDU_OPTIONS = ['Ensino Fundamental', 'Ensino Médio', 'Universitário'];
+export const BR_CAREGIVER_HEALTH_OPTIONS = ['Saúde Extremamente Precária', 'Saúde Precária', 'Saúde Regular', 'Boa Saúde'];
+export const BR_BREASTFEEDING_OPTIONS = ['Com Complemento', 'Exclusivo', 'Não está Amamentando'];
+export const BR_NOTE_VISIBILITY_OPTIONS = ['ICP', 'ICP / Escritório de Campo', 'Todos (Parceiros Globais)'];
+export const BR_NOTE_TYPE_OPTIONS = ['Explicação da Foto', 'Explicação da Educação', 'Evento Mais Importante da Vida', 'Revisão de Perfil (Idade, Nome, Aniversário, Gênero)', 'Explicação de Saúde', 'Outro'];
 
 export const DEFAULT_MINIMUM_WAGE = 1621;
 
@@ -122,8 +225,11 @@ export const BR_DEFAULTS = {
   projectName: 'Viva para Servir',
   fcpCode: '0665',
   informationType: 'Registro Inicial',
+  nbrNumber: '',
   fundingType: 'Apadrinhamento',
   serviceType: 'Atendimento no Projeto',
+  cdprGroup: '',
+  witnessName: '',
   completedOn: '',
   completedBy: '',
   name: '',
@@ -234,6 +340,20 @@ export const BR_DEFAULTS = {
   bedwetting: '',
   familyIllnesses: '',
   housingDescription: '',
+  housingOwnership: '',
+  housingDividers: '',
+  housingBathroom: '',
+  housingWater: '',
+  housingQuality: '',
+  hasOtherProperty: '',
+  otherPropertyValue: '',
+  hasCar: '',
+  carBrand: '',
+  carYear: '',
+  hasMotorcycle: '',
+  motorcycleBrand: '',
+  motorcycleYear: '',
+  housingProgram: '',
   medicalComments: '',
   noteVisibility: '',
   noteType: '',
@@ -481,6 +601,38 @@ export function computeBrDerived(reg: Record<string, any>, today: string) {
   const ppiAnswers = resolvePpiAnswers(reg, today);
   const ppiScore = computePpiScore(reg, today);
   const childAge = reg.birth ? age(reg.birth, today) : null;
+
+  // Ficha Socioeconômica official scoring (011 Moradia, 012 Características, 013 Bens)
+  const ownMap: Record<string, number> = { própria: 4, propria: 4, cedida: 3, invadida: 2, alugada: 1 };
+  const bathMap: Record<string, number> = { sim: 5, externo: 3, 'não. tem banheiro externo': 3, 'nao tem': 0, 'não tem': 0 };
+  const waterMap: Record<string, number> = { 'rede pública': 5, 'rede publica': 5, 'água disponível em rede pública': 5, poço: 3, poco: 3, 'não há': 0, 'nao ha': 0 };
+  const qualMap: Record<string, number> = { boa: 8, regular: 6, deficiente: 3, péssima: 0, pessima: 0 };
+  const normKey = (v: unknown) => String(v || '').trim().toLowerCase();
+
+  let has011 = false;
+  let sub011 = 0;
+  if (normKey(reg.housingOwnership) in ownMap) { sub011 += ownMap[normKey(reg.housingOwnership)]; has011 = true; }
+  if (normKey(reg.housingDividers) === 'sim' || normKey(reg.housingDividers) === 'não' || normKey(reg.housingDividers) === 'nao') {
+    sub011 += normKey(reg.housingDividers) === 'sim' ? 5 : 0; has011 = true;
+  }
+  if (normKey(reg.housingBathroom) in bathMap) { sub011 += bathMap[normKey(reg.housingBathroom)]; has011 = true; }
+  if (normKey(reg.housingWater) in waterMap) { sub011 += waterMap[normKey(reg.housingWater)]; has011 = true; }
+
+  let has012 = false;
+  let sub012 = 0;
+  if (normKey(reg.housingQuality) in qualMap) { sub012 += qualMap[normKey(reg.housingQuality)]; has012 = true; }
+
+  let has013 = false;
+  let sub013 = 0;
+  if (['sim', 'não', 'nao'].includes(normKey(reg.hasOtherProperty))) { sub013 += normKey(reg.hasOtherProperty) === 'sim' ? 4 : 0; has013 = true; }
+  if (['sim', 'não', 'nao'].includes(normKey(reg.hasCar))) { sub013 += normKey(reg.hasCar) === 'sim' ? 4 : 0; has013 = true; }
+  if (['sim', 'não', 'nao'].includes(normKey(reg.hasMotorcycle))) { sub013 += normKey(reg.hasMotorcycle) === 'sim' ? 3 : 0; has013 = true; }
+
+  const socioSubtotal011 = has011 ? sub011 : null;
+  const socioSubtotal012 = has012 ? sub012 : null;
+  const socioSubtotal013 = has013 ? sub013 : null;
+  const socioTotalScore = has011 || has012 || has013 ? sub011 + sub012 + sub013 : null;
+
   return {
     childAge,
     householdCount,
@@ -501,6 +653,10 @@ export function computeBrDerived(reg: Record<string, any>, today: string) {
     incomeBand,
     ppiAnswers,
     ppiScore,
+    socioSubtotal011,
+    socioSubtotal012,
+    socioSubtotal013,
+    socioTotalScore,
   };
 }
 

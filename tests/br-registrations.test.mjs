@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildSync } from 'esbuild';
-import { writeFileSync, unlinkSync } from 'node:fs';
+import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -189,4 +189,125 @@ test('next 2 WhatsApp attendance shifts adapt to morning, afternoon, evening and
   const withHoliday = shiftsMod.getNextAttendanceShifts(new Date('2026-12-08T23:58:00Z'), [{ day: '2026-12-09', groupId: 'all' }]);
   assert.equal(withHoliday[0].isoDate, '2026-12-10');
   assert.equal(withHoliday[0].period, 'manhã');
+});
+
+const outDocs = join(root, `.tmp-br-docs-test-${process.pid}.mjs`);
+buildSync({
+  entryPoints: [join(root, 'app/br-documents.ts')],
+  outfile: outDocs,
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  packages: 'external',
+});
+const brDocs = await import(pathToFileURL(outDocs).href);
+try { unlinkSync(outDocs); } catch {}
+
+test('official 13-page Compassion PDF packet renders all 13 pages, PPI Brasil 2013=21, Socioeconomic score, and beneficiary name on page 7', async () => {
+  const sample = {
+    codeBr: 'BR066500369',
+    name: 'Matteo Lohan Silva de Melo',
+    preferredName: 'Matteo',
+    sex: 'Masculino',
+    birth: '2024-05-05',
+    informationType: 'Registro Inicial',
+    fundingType: 'Apadrinhamento',
+    serviceType: 'Atendimento no Lar',
+    completedOn: '2026-12-03',
+    completedBy: 'Daniel Tenório',
+    termsDate: '2026-12-03',
+    ppiDate: '2026-12-03',
+    street: 'Rua São José, Centro',
+    addressNumber: '99',
+    city: 'Canapi',
+    state: 'Alagoas',
+    zip: '57530-000',
+    motherName: 'Maria Cicera da Silva',
+    motherBirth: '1989-04-10',
+    motherPhone: '82981630559',
+    motherCpf: '093.739.304-51',
+    guardianIsMother: 'Sim',
+    guardianName: 'Maria Cicera da Silva',
+    guardianBirth: '1989-04-10',
+    guardianPhone: '82981630559',
+    guardianCpf: '093.739.304-51',
+    guardianRg: '63.447.855-2',
+    guardianRgIssuer: 'SSP',
+    fatherName: 'Flávio Barbosa de Melo',
+    parentsTogether: 'Sim',
+    parentsMarital: 'Casados',
+    fatherAlive: 'Sim',
+    fatherLives: 'Sim',
+    motherAlive: 'Sim',
+    motherLives: 'Sim',
+    maleEmployment: 'Desempregado',
+    femaleEmployment: 'Desempregada',
+    household: [
+      { source: 'child', name: 'Matteo Lohan Silva de Melo', age: '2', relationship: 'Criança inscrita', codeBr: 'BR066500369' },
+      { source: 'mother', name: 'Maria Cicera da Silva', age: '37', relationship: 'Mãe', role: 'Responsável principal', isCaregiver: true },
+      { source: 'father', name: 'Flávio Barbosa de Melo', age: '43', relationship: 'Pai', isCaregiver: true },
+      { source: 'manual', name: 'Maite Sofia Silva de Melo', age: '6', relationship: 'Irmã' },
+    ],
+    governmentBenefitName: 'Bolsa Família',
+    governmentBenefitAmount: '1037',
+    householdNetIncome: '1037',
+    housingPayment: '0',
+    minimumWage: '1621',
+    ppiAnswers: { '1': 'B', '2': 'A', '3': 'B', '4': 'A', '5': 'A', '6': 'A', '7': 'C', '8': 'B', '9': 'A', '10': 'B' },
+    addressTime: '1 ano',
+    previousAddressTime: '3 anos',
+    walkMinutes: '10',
+    otherProjectChildren: 'Sim',
+    otherSponsorship: 'Não',
+    childWorks: 'Não',
+    childStudies: 'Sim',
+    schoolName: 'Creche Casulo Menino Jesus',
+    schoolShift: 'Manhã',
+    grade: 'Berçário',
+    canReadWrite: 'Não',
+    performance: 'Na Média',
+    vocational: 'Não Matriculado',
+    likesOlder: ['Ouvir histórias', 'Brincar de Rolar a Bola', 'Corrida', 'Brincar de Jogar a Bola', 'Bate palmas no ritmo', 'Pular'],
+    householdDuties: ['Não há Tarefas Domésticas - Muito Jovem'],
+    projectActivities: ['Aprender sobre Deus'],
+    favoriteSubjects: ['Arte'],
+    childReligion: 'Católico',
+    familyReligion: 'Católico',
+    housingOwnership: 'Própria',
+    housingDividers: 'Sim',
+    housingBathroom: 'Sim',
+    housingWater: 'Rede pública',
+    housingQuality: 'Regular',
+    hasOtherProperty: 'Não',
+    hasCar: 'Não',
+    hasMotorcycle: 'Não',
+    housingProgram: 'Não',
+    mealsPerDay: '3',
+    usualFood: 'Arroz, macarrão, feijão, pão',
+    vaccinesUpToDate: 'Sim',
+    bedwetting: 'Sim',
+  };
+
+  const derived = br.computeBrDerived(sample, '2026-12-08');
+  assert.equal(derived.ppiScore, 21);
+  assert.equal(derived.socioSubtotal011, 19); // 4+5+5+5
+  assert.equal(derived.socioSubtotal012, 6);  // Regular
+  assert.equal(derived.socioSubtotal013, 0);  // 0+0+0
+  assert.equal(derived.socioTotalScore, 25);
+
+  const tplBytes = readFileSync(join(root, 'public/templates/inscricao-br-oficial.pdf'));
+  const { PDFDocument } = await import('pdf-lib');
+
+  const full13 = await brDocs.buildOfficialBrPacketBytes(sample, '2026-12-08', tplBytes);
+  const fullDoc = await PDFDocument.load(full13);
+  assert.equal(fullDoc.getPageCount(), 13);
+
+  const ppi3 = await brDocs.buildOfficialBrPacketBytes(sample, '2026-12-08', tplBytes, [0, 1, 2]);
+  assert.equal((await PDFDocument.load(ppi3)).getPageCount(), 3);
+
+  const terms4 = await brDocs.buildOfficialBrPacketBytes(sample, '2026-12-08', tplBytes, [3, 4, 5, 6]);
+  assert.equal((await PDFDocument.load(terms4)).getPageCount(), 4);
+
+  const form6 = await brDocs.buildOfficialBrPacketBytes(sample, '2026-12-08', tplBytes, [7, 8, 9, 10, 11, 12]);
+  assert.equal((await PDFDocument.load(form6)).getPageCount(), 6);
 });

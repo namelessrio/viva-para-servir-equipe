@@ -17,6 +17,28 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  BR_BREASTFEEDING_OPTIONS,
+  BR_CAREGIVER_EDU_OPTIONS,
+  BR_CAREGIVER_HEALTH_OPTIONS,
+  BR_CHRISTIAN_ACTIVITIES_OPTIONS,
+  BR_CHRONIC_OPTIONS,
+  BR_DISABILITIES_OPTIONS,
+  BR_DUTIES_OPTIONS,
+  BR_EMPLOYMENT_FEMALE_OPTIONS,
+  BR_EMPLOYMENT_MALE_OPTIONS,
+  BR_FAMILY_RELIGION_OPTIONS,
+  BR_LIKES_OPTIONS,
+  BR_LITERACY_OPTIONS,
+  BR_MAJOR_OPTIONS,
+  BR_MARITAL_OPTIONS,
+  BR_MENTAL_OPTIONS,
+  BR_NOTE_TYPE_OPTIONS,
+  BR_NOTE_VISIBILITY_OPTIONS,
+  BR_NOT_ENROLLED_REASONS,
+  BR_PROJECT_ACTIVITIES_OPTIONS,
+  BR_RELIGION_OPTIONS,
+  BR_SUBJECTS_OPTIONS,
+  BR_VOCATIONAL_OPTIONS,
   DEFAULT_MINIMUM_WAGE,
   PPI_QUESTIONS,
   brToExcelRow,
@@ -26,6 +48,7 @@ import {
 import { download, xlsx } from './spreadsheets';
 import {
   downloadBrBeneficiaryFormPdf,
+  downloadBrFullPacketPdf,
   downloadBrPpiPdf,
   downloadBrTermsPdf,
 } from './br-documents';
@@ -45,12 +68,52 @@ const TABS = [
   { id: 'address', label: 'Endereço' },
   { id: 'family', label: 'Família' },
   { id: 'household', label: 'Moradores' },
-  { id: 'school', label: 'Escola e fé' },
-  { id: 'health', label: 'Saúde' },
+  { id: 'school', label: 'Passatempos, escola e fé' },
+  { id: 'health', label: 'Saúde e hábitos' },
   { id: 'ppi', label: 'PPI (1–10)' },
-  { id: 'terms', label: 'Renda e termos' },
+  { id: 'terms', label: 'Renda, moradia e termos' },
   { id: 'homecare', label: 'Atendimento no lar' },
 ];
+
+function MultiChecks({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: string[];
+  value: unknown;
+  onChange: (next: string[]) => void;
+}) {
+  const selected = Array.isArray(value) ? value.map(String) : [];
+  const normVal = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim();
+  const isChecked = (opt: string) => selected.some((s) => normVal(s) === normVal(opt));
+  const toggle = (opt: string) => {
+    if (isChecked(opt)) onChange(selected.filter((s) => normVal(s) !== normVal(opt)));
+    else onChange([...selected, opt]);
+  };
+  return (
+    <div className="field wide">
+      <span>
+        {label} {selected.length > 0 ? `(${selected.length} selecionado(s))` : '(opcional)'}
+      </span>
+      <div className="checks">
+        {options.map((opt) => (
+          <label key={opt}>
+            <input type="checkbox" checked={isChecked(opt)} onChange={() => toggle(opt)} />
+            {opt}
+          </label>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 const STATUS_BADGE: Record<string, { label: string; color: string }> = {
   'pré-cadastro': { label: 'Pré-cadastro', color: 'amber' },
@@ -397,7 +460,7 @@ export default function BrRegistrationsPanel({
           <div>
             <h2>Inscrições BR (Compassion · Pré-cadastro)</h2>
             <p>
-              Edite qualquer inscrição a qualquer momento, importe imagens/texto/Excel para preenchimento guiado e baixe os 3 documentos oficiais (Formulário 6p, PPI 3p e Termos 4p) ou Excel completo.
+              Edite qualquer inscrição a qualquer momento (nenhum campo é obrigatório) e baixe o documento oficial completo de 13 páginas (ou separado: Formulário 6p, PPI 3p e Termos 4p) pronto para colher assinaturas.
             </p>
           </div>
           <div className="heading-actions">
@@ -446,7 +509,7 @@ export default function BrRegistrationsPanel({
                 <th>Responsável / Mãe</th>
                 <th>PPI · Renda (SM R$ 1.621)</th>
                 <th>Situação</th>
-                <th>Editar, Downloads (6p / 3p / 4p) e Ativação</th>
+                <th>Editar, Downloads (13p oficial) e Ativação</th>
               </tr>
             </thead>
             <tbody>
@@ -497,6 +560,9 @@ export default function BrRegistrationsPanel({
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                         <button className="button" onClick={() => openEdit(r)}>
                           Editar formulário
+                        </button>
+                        <button className="button primary" onClick={() => downloadBrFullPacketPdf(r, state.today)} title="Baixar os 13 documentos oficiais preenchidos de uma só vez">
+                          <Download size={14} /> Baixar tudo (13p)
                         </button>
                         <button className="button" onClick={() => downloadBrBeneficiaryFormPdf(r, state.today)}>
                           <Download size={14} /> Formulário (6p)
@@ -654,18 +720,21 @@ export default function BrRegistrationsPanel({
               </button>
             </header>
 
-            {editing.id && (
+            {editing && (
               <div className="document-actions" style={{ marginTop: 0, marginBottom: 14 }}>
+                <button type="button" className="button primary" onClick={() => downloadBrFullPacketPdf(editing, state.today)}>
+                  <Download size={15} /> Baixar tudo oficial (13p)
+                </button>
                 <button type="button" className="button" onClick={() => downloadBrBeneficiaryFormPdf(editing, state.today)}>
-                  <Download size={15} /> Formulário do Beneficiário (6p)
+                  <Download size={15} /> Formulário (6p)
                 </button>
                 <button type="button" className="button" onClick={() => downloadBrPpiPdf(editing, state.today)}>
-                  <Download size={15} /> PPI Preenchido (3p)
+                  <Download size={15} /> PPI + Ficha (3p)
                 </button>
                 <button type="button" className="button" onClick={() => downloadBrTermsPdf(editing, classes, state.today)}>
-                  <Download size={15} /> Termos de Cessão e Consentimento (4p)
+                  <Download size={15} /> Termos (4p)
                 </button>
-                <button type="button" className="button" onClick={() => exportExcel([editing], `Inscricao-${editing.codeBr || editing.id.slice(0, 8)}.xlsx`)}>
+                <button type="button" className="button" onClick={() => exportExcel([editing], `Inscricao-${editing.codeBr || 'rascunho'}.xlsx`)}>
                   <Download size={15} /> Excel
                 </button>
               </div>
@@ -836,7 +905,7 @@ export default function BrRegistrationsPanel({
               {formTab === 'id' && (
                 <div className="form-grid">
                   <label className="field">
-                    <span>Código BR {editing.codeLocked || editing.status === 'ativo' ? '(travado após ativação)' : '(gerado automaticamente)'}</span>
+                    <span>Código BR (001) {editing.codeLocked || editing.status === 'ativo' ? '(travado após ativação)' : '(automático)'}</span>
                     <input
                       value={editing.codeBr || ''}
                       disabled={!!editing.codeLocked || editing.status === 'ativo'}
@@ -845,19 +914,32 @@ export default function BrRegistrationsPanel({
                     />
                   </label>
                   <label className="field">
-                    <span>Local / modalidade de atendimento</span>
+                    <span>Tipo de informação (003)</span>
+                    <select value={editing.informationType || 'Registro Inicial'} onChange={(e) => setField('informationType', e.target.value)}>
+                      <option value="Registro Inicial">Registro Inicial</option>
+                      <option value="Atualização de Informação">Atualização de Informação</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Tipo de financiamento / programa (005)</span>
+                    <select value={editing.fundingType || 'Apadrinhamento'} onChange={(e) => setField('fundingType', e.target.value)}>
+                      <option value="Apadrinhamento">Apadrinhamento</option>
+                      <option value="Intervenção de Sobrevivência">Intervenção de Sobrevivência</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Local de atendimento (005)</span>
                     <select value={editing.serviceType || 'Atendimento no Projeto'} onChange={(e) => setField('serviceType', e.target.value)}>
-                      <option value="Atendimento no Projeto">BR (Atendimento no Projeto)</option>
+                      <option value="Atendimento no Projeto">Atendimento no Projeto (BR)</option>
                       <option value="Atendimento no Lar">Atendimento no Lar</option>
                     </select>
                   </label>
                   <label className="field wide">
-                    <span>Nome completo do beneficiário (participante)</span>
+                    <span>Nome completo do beneficiário (007 / 008 — participante)</span>
                     <input
                       value={editing.name || ''}
                       onChange={(e) => setField('name', e.target.value)}
-                      required={!editing.unborn}
-                      placeholder={editing.unborn ? 'Opcional enquanto criança ainda não nasceu' : 'Nome completo da criança'}
+                      placeholder="Nome completo (pode ficar em branco se ainda não nasceu)"
                     />
                   </label>
                   <label className="field wide" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -867,54 +949,67 @@ export default function BrRegistrationsPanel({
                       checked={!!editing.unborn}
                       onChange={(e) => setField('unborn', e.target.checked)}
                     />
-                    <span>Criança ainda não nasceu (gestante / Sobrevivência — não entra na contagem de moradores)</span>
+                    <span>Criança ainda não nasceu (Em gestação / Sobrevivência — não entra na contagem de moradores)</span>
                   </label>
                   <label className="field">
-                    <span>Nome de preferência</span>
+                    <span>Prefere ser chamado por (009)</span>
                     <input value={editing.preferredName || ''} onChange={(e) => setField('preferredName', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Data de nascimento</span>
+                    <span>Data de nascimento (011)</span>
                     <input type="date" value={editing.birth || ''} onChange={(e) => setField('birth', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Gênero</span>
+                    <span>Gênero (010)</span>
                     <select value={editing.sex || ''} onChange={(e) => setField('sex', e.target.value)}>
                       <option value="">Selecionar</option>
                       <option value="Masculino">Masculino</option>
                       <option value="Feminino">Feminino</option>
+                      <option value="Em gestação">Em gestação</option>
                     </select>
+                  </label>
+                  <label className="field">
+                    <span>Grupo etário CDPR (012 — automático pela idade)</span>
+                    <select value={editing.cdprGroup || ''} onChange={(e) => setField('cdprGroup', e.target.value)}>
+                      <option value="">Automático pela data de nascimento</option>
+                      {['0-2', '3-5', '6-8', '9-11', '12-14', '15-18', '19+'].map((g) => (
+                        <option key={g} value={g}>{g} anos</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>É HVC — altamente vulnerável? (013)</span>
+                    <select value={editing.hvc || ''} onChange={(e) => setField('hvc', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Não">Não</option>
+                      <option value="Sim">Sim</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Número NBR (004 — opcional)</span>
+                    <input value={editing.nbrNumber || ''} onChange={(e) => setField('nbrNumber', e.target.value)} />
                   </label>
                   <label className="field">
                     <span>Cartão SUS</span>
                     <input value={editing.sus || ''} onChange={(e) => setField('sus', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Tipo de programa</span>
-                    <select value={editing.fundingType || 'Apadrinhamento'} onChange={(e) => setField('fundingType', e.target.value)}>
-                      <option value="Apadrinhamento">Apadrinhamento (BR)</option>
-                      <option value="Atendimento no lar">Atendimento no lar (Sobrevivência / gestante)</option>
-                    </select>
+                    <span>Nacionalidade (014) / Idioma (015)</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input style={{ width: '50%' }} value={editing.nationality || 'BR'} onChange={(e) => setField('nationality', e.target.value)} placeholder="BR" />
+                      <input style={{ width: '50%' }} value={editing.language || 'PT'} onChange={(e) => setField('language', e.target.value)} placeholder="PT" />
+                    </div>
                   </label>
                   <label className="field">
-                    <span>Criança altamente vulnerável (HVC)?</span>
-                    <select value={editing.hvc || ''} onChange={(e) => setField('hvc', e.target.value)}>
-                      <option value="">Não informado</option>
-                      <option value="Não">Não</option>
-                      <option value="Sim">Sim</option>
-                      <option value="Desconhecido">Desconhecido</option>
-                    </select>
-                  </label>
-                  <label className="field">
-                    <span>Data do preenchimento</span>
+                    <span>Data da inscrição / preenchimento (078)</span>
                     <input type="date" value={editing.completedOn || ''} onChange={(e) => setField('completedOn', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Preenchido por</span>
-                    <input value={editing.completedBy || ''} onChange={(e) => setField('completedBy', e.target.value)} />
+                    <span>Preenchido por (079)</span>
+                    <input value={editing.completedBy || ''} onChange={(e) => setField('completedBy', e.target.value)} placeholder="Ex.: Daniel Tenório" />
                   </label>
                   <label className="field wide">
-                    <span>Comentários gerais</span>
+                    <span>Comentários gerais (016)</span>
                     <textarea rows={2} value={editing.generalComments || ''} onChange={(e) => setField('generalComments', e.target.value)} />
                   </label>
                 </div>
@@ -923,44 +1018,77 @@ export default function BrRegistrationsPanel({
               {formTab === 'address' && (
                 <div className="form-grid">
                   <label className="field wide">
-                    <span>Rua, número, bairro e complemento</span>
-                    <input value={editing.street || ''} onChange={(e) => setField('street', e.target.value)} />
+                    <span>Rua / Avenida, bairro e complemento (018 e Termo de Cessão)</span>
+                    <input value={editing.street || ''} onChange={(e) => setField('street', e.target.value)} placeholder="Ex.: Rua São José, Centro" />
                   </label>
                   <label className="field">
                     <span>Número (para o termo)</span>
                     <input value={editing.addressNumber || ''} onChange={(e) => setField('addressNumber', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>CEP</span>
+                    <span>CEP (021)</span>
                     <input value={editing.zip || ''} onChange={(e) => setField('zip', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Cidade</span>
+                    <span>Cidade (019)</span>
                     <input value={editing.city || ''} onChange={(e) => setField('city', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Estado</span>
+                    <span>Estado (020)</span>
                     <input value={editing.state || ''} onChange={(e) => setField('state', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>E-mail de contato</span>
+                    <span>Telefone de contato (030)</span>
+                    <input value={editing.guardianPhone || editing.motherPhone || ''} onChange={(e) => setField('guardianPhone', e.target.value)} placeholder="(82) 9..." />
+                  </label>
+                  <label className="field">
+                    <span>E-mail de contato (031)</span>
                     <input value={editing.contactEmail || ''} onChange={(e) => setField('contactEmail', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Minutos a pé até o projeto</span>
-                    <input value={editing.walkMinutes || ''} onChange={(e) => setField('walkMinutes', e.target.value)} />
+                    <span>GPS — Latitude / Longitude (022 — opcional)</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input style={{ width: '50%' }} value={editing.latitude || ''} onChange={(e) => setField('latitude', e.target.value)} placeholder="Lat" />
+                      <input style={{ width: '50%' }} value={editing.longitude || ''} onChange={(e) => setField('longitude', e.target.value)} placeholder="Lng" />
+                    </div>
                   </label>
                   <label className="field">
-                    <span>Tempo no endereço atual</span>
-                    <input value={editing.addressTime || ''} onChange={(e) => setField('addressTime', e.target.value)} />
+                    <span>Endereço alternativo (024–029) igual ao principal?</span>
+                    <select value={editing.alternateSame || 'Sim'} onChange={(e) => setField('alternateSame', e.target.value)}>
+                      <option value="Sim">Sim (copiar endereço principal)</option>
+                      <option value="Não">Não (preencher diferente)</option>
+                    </select>
+                  </label>
+                  {String(editing.alternateSame || 'Sim').toLowerCase() === 'não' && (
+                    <>
+                      <label className="field wide">
+                        <span>Rua alternativa (025)</span>
+                        <input value={editing.alternateStreet || ''} onChange={(e) => setField('alternateStreet', e.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Cidade alternativa (026)</span>
+                        <input value={editing.alternateCity || ''} onChange={(e) => setField('alternateCity', e.target.value)} />
+                      </label>
+                      <label className="field">
+                        <span>Estado (027) / CEP (028)</span>
+                        <div style={{ display: 'flex', gap: 8 }}>
+                          <input style={{ width: '50%' }} value={editing.alternateState || ''} onChange={(e) => setField('alternateState', e.target.value)} placeholder="UF" />
+                          <input style={{ width: '50%' }} value={editing.alternateZip || ''} onChange={(e) => setField('alternateZip', e.target.value)} placeholder="CEP" />
+                        </div>
+                      </label>
+                    </>
+                  )}
+                  <label className="field">
+                    <span>Tempo neste endereço (Ficha 003)</span>
+                    <input value={editing.addressTime || ''} onChange={(e) => setField('addressTime', e.target.value)} placeholder="Ex.: 2 anos" />
                   </label>
                   <label className="field">
-                    <span>Tempo no endereço anterior</span>
-                    <input value={editing.previousAddressTime || ''} onChange={(e) => setField('previousAddressTime', e.target.value)} />
+                    <span>Tempo no endereço anterior (Ficha 003)</span>
+                    <input value={editing.previousAddressTime || ''} onChange={(e) => setField('previousAddressTime', e.target.value)} placeholder="Ex.: 3 anos" />
                   </label>
-                  <label className="field wide">
-                    <span>Observações sobre condições da moradia</span>
-                    <textarea rows={2} value={editing.housingDescription || ''} onChange={(e) => setField('housingDescription', e.target.value)} />
+                  <label className="field">
+                    <span>Minutos a pé até o Projeto (Ficha 004)</span>
+                    <input value={editing.walkMinutes || ''} onChange={(e) => setField('walkMinutes', e.target.value)} placeholder="Ex.: 10" />
                   </label>
                 </div>
               )}
@@ -991,7 +1119,7 @@ export default function BrRegistrationsPanel({
                     </select>
                   </label>
                   <label className="field wide">
-                    <span>Nome do responsável principal</span>
+                    <span>Nome do responsável principal (usado em todos os termos e assinaturas)</span>
                     <input value={editing.guardianName || ''} onChange={(e) => setField('guardianName', e.target.value)} />
                   </label>
                   <label className="field">
@@ -1003,7 +1131,19 @@ export default function BrRegistrationsPanel({
                     <input value={editing.guardianCpf || ''} onChange={(e) => setField('guardianCpf', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Parentesco</span>
+                    <span>RG do responsável</span>
+                    <input value={editing.guardianRg || ''} onChange={(e) => setField('guardianRg', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Órgão expedidor do RG (ex.: SSP/AL)</span>
+                    <input value={editing.guardianRgIssuer || ''} onChange={(e) => setField('guardianRgIssuer', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Nascimento do responsável (Atendimento no Lar 005)</span>
+                    <input type="date" value={editing.guardianBirth || ''} onChange={(e) => setField('guardianBirth', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Parentesco do responsável</span>
                     <input value={editing.guardianRelationship || ''} onChange={(e) => setField('guardianRelationship', e.target.value)} />
                   </label>
                   <label className="field wide">
@@ -1019,28 +1159,93 @@ export default function BrRegistrationsPanel({
                     <input value={editing.fatherPhone || ''} onChange={(e) => setField('fatherPhone', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Estado civil dos pais</span>
-                    <input value={editing.parentsMarital || ''} onChange={(e) => setField('parentsMarital', e.target.value)} />
+                    <span>Pais naturais juntos agora? (056)</span>
+                    <select value={editing.parentsTogether || ''} onChange={(e) => setField('parentsTogether', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                      <option value="Desconhecido">Desconhecido</option>
+                    </select>
                   </label>
                   <label className="field">
-                    <span>Sobrenome / nome da família</span>
+                    <span>Estado civil dos pais (057)</span>
+                    <select value={editing.parentsMarital || ''} onChange={(e) => setField('parentsMarital', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_MARITAL_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Pai biológico está vivo? (058)</span>
+                    <select value={editing.fatherAlive || ''} onChange={(e) => setField('fatherAlive', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                      <option value="Desconhecido">Desconhecido</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Pai mora com o beneficiário? (059)</span>
+                    <select value={editing.fatherLives || ''} onChange={(e) => setField('fatherLives', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Mãe biológica está viva? (060)</span>
+                    <select value={editing.motherAlive || ''} onChange={(e) => setField('motherAlive', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                      <option value="Desconhecido">Desconhecido</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Mãe mora com o beneficiário? (061)</span>
+                    <select value={editing.motherLives || ''} onChange={(e) => setField('motherLives', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Emprego do pai / resp. masc. (063)</span>
+                    <select value={editing.maleEmployment || ''} onChange={(e) => setField('maleEmployment', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_EMPLOYMENT_MALE_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Ocupação / código masc. (064)</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input style={{ flex: 1 }} value={editing.maleOccupation || ''} onChange={(e) => setField('maleOccupation', e.target.value)} placeholder="Descrição" />
+                      <input style={{ width: 70 }} value={editing.maleOccupationCode || ''} onChange={(e) => setField('maleOccupationCode', e.target.value)} placeholder="Cód." />
+                    </div>
+                  </label>
+                  <label className="field">
+                    <span>Emprego da mãe / resp. fem. (065)</span>
+                    <select value={editing.femaleEmployment || ''} onChange={(e) => setField('femaleEmployment', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_EMPLOYMENT_FEMALE_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Ocupação / código fem. (066)</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input style={{ flex: 1 }} value={editing.femaleOccupation || ''} onChange={(e) => setField('femaleOccupation', e.target.value)} placeholder="Descrição" />
+                      <input style={{ width: 70 }} value={editing.femaleOccupationCode || ''} onChange={(e) => setField('femaleOccupationCode', e.target.value)} placeholder="Cód." />
+                    </div>
+                  </label>
+                  <label className="field">
+                    <span>Nome de Família (067)</span>
                     <input value={editing.householdName || ''} onChange={(e) => setField('householdName', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Emprego do pai / resp. masc.</span>
-                    <input value={editing.maleEmployment || ''} onChange={(e) => setField('maleEmployment', e.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>Ocupação do pai / resp. masc.</span>
-                    <input value={editing.maleOccupation || ''} onChange={(e) => setField('maleOccupation', e.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>Emprego da mãe / resp. fem.</span>
-                    <input value={editing.femaleEmployment || ''} onChange={(e) => setField('femaleEmployment', e.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>Ocupação da mãe / resp. fem.</span>
-                    <input value={editing.femaleOccupation || ''} onChange={(e) => setField('femaleOccupation', e.target.value)} />
+                    <span>Afiliação religiosa da família (068)</span>
+                    <select value={editing.familyReligion || ''} onChange={(e) => setField('familyReligion', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_FAMILY_RELIGION_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
                   </label>
                 </div>
               )}
@@ -1067,7 +1272,7 @@ export default function BrRegistrationsPanel({
                       />
                       <input
                         placeholder="Idade"
-                        style={{ maxWidth: 80 }}
+                        style={{ maxWidth: 74 }}
                         value={m.age ?? ''}
                         onChange={(e) => {
                           const next = editing.household.map((x: Row, i: number) => (i === idx ? { ...x, age: e.target.value } : x));
@@ -1075,14 +1280,23 @@ export default function BrRegistrationsPanel({
                         }}
                       />
                       <input
-                        placeholder="Parentesco"
+                        placeholder="Parentesco (070)"
                         value={m.relationship || ''}
                         onChange={(e) => {
                           const next = editing.household.map((x: Row, i: number) => (i === idx ? { ...x, relationship: e.target.value } : x));
                           setField('household', next);
                         }}
                       />
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 13 }}>
+                      <input
+                        placeholder="Código BR (071)"
+                        style={{ maxWidth: 125 }}
+                        value={m.codeBr || ''}
+                        onChange={(e) => {
+                          const next = editing.household.map((x: Row, i: number) => (i === idx ? { ...x, codeBr: e.target.value } : x));
+                          setField('household', next);
+                        }}
+                      />
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
                         <input
                           type="checkbox"
                           checked={!!m.isCaregiver}
@@ -1091,7 +1305,23 @@ export default function BrRegistrationsPanel({
                             setField('household', next);
                           }}
                         />
-                        Cuidador
+                        Responsável (072)
+                      </label>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+                        <input
+                          type="radio"
+                          name="primaryCaregiverRow"
+                          checked={String(m.role || '').toLowerCase().includes('principal')}
+                          onChange={() => {
+                            const next = editing.household.map((x: Row, i: number) => ({
+                              ...x,
+                              role: i === idx ? 'Responsável principal' : '',
+                              isCaregiver: i === idx ? true : !!x.isCaregiver,
+                            }));
+                            setField('household', next);
+                          }}
+                        />
+                        Principal (073)
                       </label>
                       <button
                         type="button"
@@ -1119,85 +1349,184 @@ export default function BrRegistrationsPanel({
 
               {formTab === 'school' && (
                 <div className="form-grid">
+                  <MultiChecks
+                    label="033 · Coisas Que Eu Gosto"
+                    options={BR_LIKES_OPTIONS}
+                    value={editing.likesOlder?.length ? editing.likesOlder : editing.likesYoung}
+                    onChange={(next) => setField('likesOlder', next)}
+                  />
+                  <MultiChecks
+                    label="034 · Tarefas Domésticas (crianças com mais de 3 anos)"
+                    options={BR_DUTIES_OPTIONS}
+                    value={editing.householdDuties}
+                    onChange={(next) => setField('householdDuties', next)}
+                  />
+                  <MultiChecks
+                    label="035 · Atividades Favoritas no Projeto"
+                    options={BR_PROJECT_ACTIVITIES_OPTIONS}
+                    value={editing.projectActivities}
+                    onChange={(next) => setField('projectActivities', next)}
+                  />
+                  <MultiChecks
+                    label="036 · Matérias Favoritas na Escola"
+                    options={BR_SUBJECTS_OPTIONS}
+                    value={editing.favoriteSubjects}
+                    onChange={(next) => setField('favoriteSubjects', next)}
+                  />
                   <label className="field">
-                    <span>Educação formal</span>
-                    <input value={editing.formalEducation || ''} onChange={(e) => setField('formalEducation', e.target.value)} />
+                    <span>A criança estuda? (Ficha 010)</span>
+                    <select value={editing.childStudies || ''} onChange={(e) => setField('childStudies', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
                   </label>
                   <label className="field">
-                    <span>Ano / série escolar</span>
-                    <input value={editing.grade || ''} onChange={(e) => setField('grade', e.target.value)} />
+                    <span>Sabe ler e escrever? (Ficha 010)</span>
+                    <select value={editing.canReadWrite || ''} onChange={(e) => setField('canReadWrite', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
                   </label>
                   <label className="field wide">
-                    <span>Nome da escola</span>
+                    <span>Nome da Escola (Ficha 010)</span>
                     <input value={editing.schoolName || ''} onChange={(e) => setField('schoolName', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Turno escolar</span>
-                    <input value={editing.schoolShift || ''} onChange={(e) => setField('schoolShift', e.target.value)} />
+                    <span>Turno escolar (Ficha 010)</span>
+                    <input value={editing.schoolShift || ''} onChange={(e) => setField('schoolShift', e.target.value)} placeholder="Manhã / Tarde / Integral" />
                   </label>
                   <label className="field">
-                    <span>Desempenho acadêmico</span>
-                    <input value={editing.performance || ''} onChange={(e) => setField('performance', e.target.value)} />
+                    <span>Ano / Série escolar local (038 e Ficha 010)</span>
+                    <input value={editing.grade || ''} onChange={(e) => setField('grade', e.target.value)} placeholder="Ex.: Berçário, 1º Ano" />
                   </label>
                   <label className="field">
-                    <span>Afiliação religiosa do beneficiário</span>
-                    <input value={editing.childReligion || ''} onChange={(e) => setField('childReligion', e.target.value)} />
+                    <span>Desempenho escolar (039)</span>
+                    <select value={editing.performance || ''} onChange={(e) => setField('performance', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Abaixo da Média">Abaixo da Média</option>
+                      <option value="Na Média">Na Média</option>
+                      <option value="Acima da Média">Acima da Média</option>
+                    </select>
                   </label>
                   <label className="field">
-                    <span>Afiliação religiosa da família</span>
-                    <input value={editing.familyReligion || ''} onChange={(e) => setField('familyReligion', e.target.value)} />
+                    <span>Motivo de não estar matriculado (040 — se aplicável)</span>
+                    <select value={editing.notEnrolledReason || ''} onChange={(e) => setField('notEnrolledReason', e.target.value)}>
+                      <option value="">Não se aplica</option>
+                      {BR_NOT_ENROLLED_REASONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
                   </label>
-                  <label className="field wide">
-                    <span>Coisas de que gosta (separadas por |)</span>
-                    <input
-                      value={textFromList(editing.likesOlder?.length ? editing.likesOlder : editing.likesYoung)}
-                      onChange={(e) => setField('likesOlder', listFromText(e.target.value))}
-                    />
+                  <label className="field">
+                    <span>Treinamento técnico / vocacional (041)</span>
+                    <select value={editing.vocational || ''} onChange={(e) => setField('vocational', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_VOCATIONAL_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
                   </label>
-                  <label className="field wide">
-                    <span>Atividades favoritas no projeto</span>
-                    <input value={textFromList(editing.projectActivities)} onChange={(e) => setField('projectActivities', listFromText(e.target.value))} />
+                  <label className="field">
+                    <span>Especialização ou curso que estuda (043)</span>
+                    <select value={editing.major || ''} onChange={(e) => setField('major', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_MAJOR_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
                   </label>
-                  <label className="field wide">
-                    <span>Matérias escolares favoritas</span>
-                    <input value={textFromList(editing.favoriteSubjects)} onChange={(e) => setField('favoriteSubjects', listFromText(e.target.value))} />
+                  <label className="field">
+                    <span>Afiliação religiosa da criança (044)</span>
+                    <select value={editing.childReligion || ''} onChange={(e) => setField('childReligion', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_RELIGION_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
                   </label>
+                  <label className="field">
+                    <span>Confessa a Jesus como Salvador? (046)</span>
+                    <select value={editing.confession || ''} onChange={(e) => setField('confession', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                      <option value="Desconhecido">Desconhecido</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Data da 1ª Confissão de Fé (047 — opcional)</span>
+                    <input type="date" value={editing.confessionDate || ''} onChange={(e) => setField('confessionDate', e.target.value)} />
+                  </label>
+                  <MultiChecks
+                    label="045 · Atividades Cristãs"
+                    options={BR_CHRISTIAN_ACTIVITIES_OPTIONS}
+                    value={editing.christianActivities}
+                    onChange={(next) => setField('christianActivities', next)}
+                  />
                 </div>
               )}
 
               {formTab === 'health' && (
                 <div className="form-grid">
                   <label className="field">
-                    <span>Peso (kg)</span>
-                    <input value={editing.weight || ''} onChange={(e) => setField('weight', e.target.value)} />
+                    <span>Peso em Kg (048)</span>
+                    <input value={editing.weight || ''} onChange={(e) => setField('weight', e.target.value)} placeholder="Ex.: 14.5" />
                   </label>
                   <label className="field">
-                    <span>Altura (cm)</span>
-                    <input value={editing.height || ''} onChange={(e) => setField('height', e.target.value)} />
+                    <span>Altura em cm (049)</span>
+                    <input value={editing.height || ''} onChange={(e) => setField('height', e.target.value)} placeholder="Ex.: 92" />
                   </label>
-                  <label className="field">
-                    <span>Tratamento médico regular</span>
+                  <label className="field wide">
+                    <span>Tratamento médico regular (050)</span>
                     <input value={editing.regularTreatment || ''} onChange={(e) => setField('regularTreatment', e.target.value)} />
                   </label>
-                  <label className="field">
-                    <span>Vacinação atualizada?</span>
-                    <input value={editing.vaccinesUpToDate || ''} onChange={(e) => setField('vaccinesUpToDate', e.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>Refeições por dia</span>
-                    <input value={editing.mealsPerDay || ''} onChange={(e) => setField('mealsPerDay', e.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>O que costuma comer</span>
-                    <input value={editing.usualFood || ''} onChange={(e) => setField('usualFood', e.target.value)} />
-                  </label>
+                  <MultiChecks
+                    label="051 · Necessidades Especiais"
+                    options={BR_DISABILITIES_OPTIONS}
+                    value={editing.disabilities}
+                    onChange={(next) => setField('disabilities', next)}
+                  />
+                  <MultiChecks
+                    label="053 · Doenças Crônicas"
+                    options={BR_CHRONIC_OPTIONS}
+                    value={editing.chronicIllnesses}
+                    onChange={(next) => setField('chronicIllnesses', next)}
+                  />
+                  <MultiChecks
+                    label="055 · Condições de Desenvolvimento Mental"
+                    options={BR_MENTAL_OPTIONS}
+                    value={editing.mentalConditions}
+                    onChange={(next) => setField('mentalConditions', next)}
+                  />
                   <label className="field wide">
-                    <span>Doenças crônicas / necessidades especiais</span>
-                    <input value={textFromList(editing.chronicIllnesses)} onChange={(e) => setField('chronicIllnesses', listFromText(e.target.value))} />
-                  </label>
-                  <label className="field wide">
-                    <span>Comentários médicos</span>
+                    <span>Comentários médicos (052)</span>
                     <textarea rows={2} value={editing.medicalComments || ''} onChange={(e) => setField('medicalComments', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Faz quantas refeições por dia? (Ficha 014)</span>
+                    <input value={editing.mealsPerDay || ''} onChange={(e) => setField('mealsPerDay', e.target.value)} placeholder="Ex.: 3" />
+                  </label>
+                  <label className="field">
+                    <span>O que costuma comer? (Ficha 015)</span>
+                    <input value={editing.usualFood || ''} onChange={(e) => setField('usualFood', e.target.value)} placeholder="Ex.: arroz, feijão, macarrão" />
+                  </label>
+                  <label className="field">
+                    <span>Carteira de vacina atualizada? (Ficha 016)</span>
+                    <select value={editing.vaccinesUpToDate || ''} onChange={(e) => setField('vaccinesUpToDate', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Se não atualizada, por quê? (Ficha 016)</span>
+                    <input value={editing.vaccineReason || ''} onChange={(e) => setField('vaccineReason', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Enurese noturna / faz xixi na cama? (Ficha 017)</span>
+                    <select value={editing.bedwetting || ''} onChange={(e) => setField('bedwetting', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Doença nos demais membros da família? (Ficha 018)</span>
+                    <input value={editing.familyIllnesses || ''} onChange={(e) => setField('familyIllnesses', e.target.value)} />
                   </label>
                 </div>
               )}
@@ -1206,8 +1535,8 @@ export default function BrRegistrationsPanel({
                 <div>
                   <div className="notice" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6, marginBottom: 14 }}>
                     <div>
-                      <strong>Pontuação PPI:</strong>{' '}
-                      {editDerived?.ppiScore !== null ? `${editDerived?.ppiScore} pontos` : 'Incompleto (responda todas as 10 perguntas)'}
+                      <strong>Pontuação PPI Brasil 2013:</strong>{' '}
+                      {editDerived?.ppiScore !== null ? `${editDerived?.ppiScore} pontos` : 'Incompleto (responda as 10 perguntas para somar)'}
                     </div>
                     <div>
                       <strong>Cálculo de renda (SM = {fmtMoney(editDerived?.minimumWage || DEFAULT_MINIMUM_WAGE)}):</strong>{' '}
@@ -1215,6 +1544,11 @@ export default function BrRegistrationsPanel({
                       <strong>{fmtMoney(editDerived?.totalIncome || 0)}</strong> ÷ <strong>{editDerived?.householdCount || 0} moradores</strong> ={' '}
                       <strong>{fmtMoney(editDerived?.perCapita || 0)}/pessoa</strong> ({editDerived?.minWagePercent || 0}% do SM · {editDerived?.incomeBand})
                     </div>
+                    {editDerived && editDerived.householdCount > 0 && editDerived.perCapita > editDerived.quarterMinWage && (
+                      <small style={{ color: '#dc2626', fontWeight: 600 }}>
+                        Obs. PPI: Renda per capita acima de 25% do salário mínimo ({fmtMoney(editDerived.quarterMinWage)}) — conferir elegibilidade.
+                      </small>
+                    )}
                   </div>
                   <div className="form-grid">
                     <label className="field">
@@ -1253,23 +1587,23 @@ export default function BrRegistrationsPanel({
               {formTab === 'terms' && (
                 <div className="form-grid">
                   <label className="field">
-                    <span>Benefício do governo — qual</span>
-                    <input value={editing.governmentBenefitName || ''} onChange={(e) => setField('governmentBenefitName', e.target.value)} />
+                    <span>Benefício do governo — qual (PPI p.1)</span>
+                    <input value={editing.governmentBenefitName || ''} onChange={(e) => setField('governmentBenefitName', e.target.value)} placeholder="Ex.: Bolsa Família" />
                   </label>
                   <label className="field">
                     <span>Valor mensal do benefício (R$)</span>
                     <input value={editing.governmentBenefitAmount || ''} onChange={(e) => setField('governmentBenefitAmount', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Renda mensal líquida do trabalho (R$)</span>
+                    <span>Total renda mensal líquida de todos que trabalham (R$)</span>
                     <input value={editing.householdNetIncome || ''} onChange={(e) => setField('householdNetIncome', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Aluguel / prestação (R$)</span>
+                    <span>Aluguel ou prestação da casa própria (R$)</span>
                     <input value={editing.housingPayment || ''} onChange={(e) => setField('housingPayment', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Salário mínimo no Brasil (R$)</span>
+                    <span>Salário mínimo no mês (R$)</span>
                     <input value={editing.minimumWage || String(DEFAULT_MINIMUM_WAGE)} onChange={(e) => setField('minimumWage', e.target.value)} />
                   </label>
                   <div className="field">
@@ -1279,54 +1613,295 @@ export default function BrRegistrationsPanel({
                     </strong>
                     <small>{editDerived?.incomeBand}</small>
                   </div>
-                  <label className="field">
-                    <span>RG do responsável</span>
-                    <input value={editing.guardianRg || ''} onChange={(e) => setField('guardianRg', e.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>Órgão expedidor do RG</span>
-                    <input value={editing.guardianRgIssuer || ''} onChange={(e) => setField('guardianRgIssuer', e.target.value)} />
-                  </label>
-                  <label className="field">
-                    <span>Data dos termos</span>
-                    <input type="date" value={editing.termsDate || ''} onChange={(e) => setField('termsDate', e.target.value)} />
-                  </label>
-                  <label className="field wide">
-                    <span>Observações da visita / critérios adicionais</span>
-                    <textarea rows={3} value={editing.observations || ''} onChange={(e) => setField('observations', e.target.value)} />
-                  </label>
-                </div>
-              )}
 
-              {formTab === 'homecare' && (
-                <div className="form-grid">
+                  {/* Ficha Socioeconômica p.3 */}
+                  <div className="notice wide" style={{ margin: '6px 0' }}>
+                    <strong>Ficha Socioeconômica (pág. 3):</strong>{' '}
+                    Pontuação Geral (001): <strong>{editDerived?.socioTotalScore ?? '—'}</strong> · Moradia (011):{' '}
+                    {editDerived?.socioSubtotal011 ?? '—'} · Características (012): {editDerived?.socioSubtotal012 ?? '—'} · Bens (013):{' '}
+                    {editDerived?.socioSubtotal013 ?? '—'}
+                  </div>
+
                   <label className="field">
-                    <span>Preencher complemento de atendimento no lar?</span>
-                    <select value={editing.homeCareApplicable || ''} onChange={(e) => setField('homeCareApplicable', e.target.value)}>
+                    <span>Outras crianças da mesma casa no Projeto? (005)</span>
+                    <select value={editing.otherProjectChildren || ''} onChange={(e) => setField('otherProjectChildren', e.target.value)}>
                       <option value="">Não informado</option>
                       <option value="Sim">Sim</option>
                       <option value="Não">Não</option>
                     </select>
                   </label>
                   <label className="field">
-                    <span>Escolaridade da responsável</span>
-                    <input value={editing.caregiverEducation || ''} onChange={(e) => setField('caregiverEducation', e.target.value)} />
+                    <span>Participa de outro programa de apadrinhamento? (006)</span>
+                    <select value={editing.otherSponsorship || ''} onChange={(e) => setField('otherSponsorship', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
                   </label>
                   <label className="field">
-                    <span>Situação de gravidez (Sobrevivência)</span>
-                    <input value={editing.caregiverPregnant || ''} onChange={(e) => setField('caregiverPregnant', e.target.value)} />
+                    <span>A criança trabalha? (009)</span>
+                    <select value={editing.childWorks || ''} onChange={(e) => setField('childWorks', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim</option>
+                      <option value="Não">Não</option>
+                    </select>
                   </label>
                   <label className="field">
-                    <span>Data prevista do parto</span>
+                    <span>Se trabalha, em quê? (009)</span>
+                    <input value={editing.childWorkDescription || ''} onChange={(e) => setField('childWorkDescription', e.target.value)} />
+                  </label>
+
+                  <label className="field">
+                    <span>011 · Situação da casa</span>
+                    <select value={editing.housingOwnership || ''} onChange={(e) => setField('housingOwnership', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Própria">Própria [4]</option>
+                      <option value="Cedida">Cedida [3]</option>
+                      <option value="Invadida">Invadida [2]</option>
+                      <option value="Alugada">Alugada [1]</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>011 · Divisórias entre locais onde dormem crianças e adultos?</span>
+                    <select value={editing.housingDividers || ''} onChange={(e) => setField('housingDividers', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim [5]</option>
+                      <option value="Não">Não [0]</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>011 · Tem banheiro dentro da casa?</span>
+                    <select value={editing.housingBathroom || ''} onChange={(e) => setField('housingBathroom', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Sim">Sim [5]</option>
+                      <option value="Externo">Não. Tem banheiro externo [3]</option>
+                      <option value="Não tem">Não tem banheiro [0]</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>011 · Condições de água</span>
+                    <select value={editing.housingWater || ''} onChange={(e) => setField('housingWater', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Rede pública">Água disponível em rede pública [5]</option>
+                      <option value="Poço">Poço [3]</option>
+                      <option value="Não há">Não há disponibilidade de água [0]</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>012 · Características da moradia</span>
+                    <select value={editing.housingQuality || ''} onChange={(e) => setField('housingQuality', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Boa">Boa [8]</option>
+                      <option value="Regular">Regular [6]</option>
+                      <option value="Deficiente">Deficiente [3]</option>
+                      <option value="Péssima">Péssima [0]</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>013 · Inscrita em algum programa de habitação?</span>
+                    <select value={editing.housingProgram || ''} onChange={(e) => setField('housingProgram', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Não">Não</option>
+                      <option value="Sim">Sim</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>013 · Possui outra casa ou terreno?</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <select style={{ width: '50%' }} value={editing.hasOtherProperty || ''} onChange={(e) => setField('hasOtherProperty', e.target.value)}>
+                        <option value="">—</option>
+                        <option value="Não">Não [0]</option>
+                        <option value="Sim">Sim [4]</option>
+                      </select>
+                      <input style={{ width: '50%' }} value={editing.otherPropertyValue || ''} onChange={(e) => setField('otherPropertyValue', e.target.value)} placeholder="Valor R$" />
+                    </div>
+                  </label>
+                  <label className="field">
+                    <span>013 · Possui automóvel?</span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <select style={{ width: 95 }} value={editing.hasCar || ''} onChange={(e) => setField('hasCar', e.target.value)}>
+                        <option value="">—</option>
+                        <option value="Não">Não [0]</option>
+                        <option value="Sim">Sim [4]</option>
+                      </select>
+                      <input style={{ flex: 1 }} value={editing.carBrand || ''} onChange={(e) => setField('carBrand', e.target.value)} placeholder="Marca" />
+                      <input style={{ width: 65 }} value={editing.carYear || ''} onChange={(e) => setField('carYear', e.target.value)} placeholder="Ano" />
+                    </div>
+                  </label>
+                  <label className="field">
+                    <span>013 · Possui moto?</span>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <select style={{ width: 95 }} value={editing.hasMotorcycle || ''} onChange={(e) => setField('hasMotorcycle', e.target.value)}>
+                        <option value="">—</option>
+                        <option value="Não">Não [0]</option>
+                        <option value="Sim">Sim [3]</option>
+                      </select>
+                      <input style={{ flex: 1 }} value={editing.motorcycleBrand || ''} onChange={(e) => setField('motorcycleBrand', e.target.value)} placeholder="Marca" />
+                      <input style={{ width: 65 }} value={editing.motorcycleYear || ''} onChange={(e) => setField('motorcycleYear', e.target.value)} placeholder="Ano" />
+                    </div>
+                  </label>
+
+                  {/* Termos e Notas */}
+                  <label className="field">
+                    <span>Data dos termos (local sempre Canapi)</span>
+                    <input type="date" value={editing.termsDate || ''} onChange={(e) => setField('termsDate', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Nome da testemunha (impresso abaixo da linha de assinatura)</span>
+                    <input value={editing.witnessName || ''} onChange={(e) => setField('witnessName', e.target.value)} placeholder={editing.completedBy || 'Daniel Tenório'} />
+                  </label>
+                  <label className="field">
+                    <span>Nota · Visível para (074)</span>
+                    <select value={editing.noteVisibility || ''} onChange={(e) => setField('noteVisibility', e.target.value)}>
+                      <option value="">Não se aplica</option>
+                      {BR_NOTE_VISIBILITY_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Nota · Tipo (075)</span>
+                    <select value={editing.noteType || ''} onChange={(e) => setField('noteType', e.target.value)}>
+                      <option value="">Não se aplica</option>
+                      {BR_NOTE_TYPE_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                  <label className="field wide">
+                    <span>Título da Nota (076)</span>
+                    <input value={editing.noteTitle || ''} onChange={(e) => setField('noteTitle', e.target.value)} />
+                  </label>
+                  <label className="field wide">
+                    <span>Nota do beneficiário (077)</span>
+                    <textarea rows={2} value={editing.beneficiaryNote || ''} onChange={(e) => setField('beneficiaryNote', e.target.value)} />
+                  </label>
+                  <label className="field wide">
+                    <span>Informações complementares / visita (Ficha 019)</span>
+                    <textarea rows={2} value={editing.observations || ''} onChange={(e) => setField('observations', e.target.value)} />
+                  </label>
+                </div>
+              )}
+
+              {formTab === 'homecare' && (
+                <div className="form-grid">
+                  <p className="notice wide">
+                    Registro Complementar — Atendimento no Lar (BL-003-04 · págs. 12–13). Nome e nascimento do responsável são puxados automaticamente da aba Família. Deixe em branco o que não se aplicar.
+                  </p>
+                  <label className="field">
+                    <span>Se responsável for ex-beneficiário — código (006)</span>
+                    <input value={editing.caregiverFormerCode || ''} onChange={(e) => setField('caregiverFormerCode', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Sobrenome do ex-beneficiário (007)</span>
+                    <input value={editing.caregiverFormerSurname || ''} onChange={(e) => setField('caregiverFormerSurname', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Nível de alfabetização do responsável (008)</span>
+                    <select value={editing.caregiverLiteracy || ''} onChange={(e) => setField('caregiverLiteracy', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_LITERACY_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Escolaridade do responsável (009)</span>
+                    <select value={editing.caregiverEducation || ''} onChange={(e) => setField('caregiverEducation', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_CAREGIVER_EDU_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Situação de gravidez da responsável (010)</span>
+                    <select value={editing.caregiverPregnant || ''} onChange={(e) => setField('caregiverPregnant', e.target.value)}>
+                      <option value="">Não informado</option>
+                      <option value="Grávida">Grávida</option>
+                      <option value="Não está Grávida">Não está Grávida</option>
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Se grávida, houve/há complicação? (011)</span>
+                    <input value={editing.caregiverPregnancyIssues || ''} onChange={(e) => setField('caregiverPregnancyIssues', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Condição de saúde do responsável (012)</span>
+                    <select value={editing.caregiverHealth || ''} onChange={(e) => setField('caregiverHealth', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_CAREGIVER_HEALTH_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                  <label className="field">
+                    <span>Situação de amamentação (014)</span>
+                    <select value={editing.caregiverBreastfeeding || ''} onChange={(e) => setField('caregiverBreastfeeding', e.target.value)}>
+                      <option value="">Não informado</option>
+                      {BR_BREASTFEEDING_OPTIONS.map((o) => <option key={o} value={o}>{o}</option>)}
+                    </select>
+                  </label>
+                  <label className="field wide">
+                    <span>Responsável faz tratamento regular de saúde (013)</span>
+                    <textarea rows={2} value={editing.caregiverTreatment || ''} onChange={(e) => setField('caregiverTreatment', e.target.value)} />
+                  </label>
+                  <MultiChecks
+                    label="015 · Doenças crônicas do responsável"
+                    options={BR_CHRONIC_OPTIONS}
+                    value={editing.caregiverChronic}
+                    onChange={(next) => setField('caregiverChronic', next)}
+                  />
+                  <MultiChecks
+                    label="017 · Necessidades especiais do responsável"
+                    options={BR_DISABILITIES_OPTIONS}
+                    value={editing.caregiverDisabilities}
+                    onChange={(next) => setField('caregiverDisabilities', next)}
+                  />
+
+                  <div className="notice wide" style={{ margin: '6px 0' }}>
+                    <strong>Informação da Gestação — Somente Sobrevivência (018–030)</strong>
+                  </div>
+                  <label className="field">
+                    <span>Término da última gestação (018)</span>
+                    <input type="date" value={editing.lastPregnancyEnd || ''} onChange={(e) => setField('lastPregnancyEnd', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Nº de gestações anteriores (019)</span>
+                    <input value={editing.previousPregnancies || ''} onChange={(e) => setField('previousPregnancies', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Crianças nascidas vivas (020)</span>
+                    <input value={editing.liveBirths || ''} onChange={(e) => setField('liveBirths', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Partos prematuros (021) / Abortos (022)</span>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <input style={{ width: '50%' }} value={editing.prematureBirths || ''} onChange={(e) => setField('prematureBirths', e.target.value)} placeholder="Prematuros" />
+                      <input style={{ width: '50%' }} value={editing.miscarriages || ''} onChange={(e) => setField('miscarriages', e.target.value)} placeholder="Abortos" />
+                    </div>
+                  </label>
+                  <label className="field">
+                    <span>Data prevista do parto (023)</span>
                     <input type="date" value={editing.expectedDelivery || ''} onChange={(e) => setField('expectedDelivery', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Saúde da responsável</span>
-                    <input value={editing.caregiverHealth || ''} onChange={(e) => setField('caregiverHealth', e.target.value)} />
+                    <span>Consulta pós-parto (028)</span>
+                    <input type="date" value={editing.postpartum || ''} onChange={(e) => setField('postpartum', e.target.value)} />
                   </label>
                   <label className="field">
-                    <span>Amamentação</span>
-                    <input value={editing.caregiverBreastfeeding || ''} onChange={(e) => setField('caregiverBreastfeeding', e.target.value)} />
+                    <span>Pré-natal 1 (024)</span>
+                    <input type="date" value={editing.prenatal1 || ''} onChange={(e) => setField('prenatal1', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Pré-natal 2 (025)</span>
+                    <input type="date" value={editing.prenatal2 || ''} onChange={(e) => setField('prenatal2', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Pré-natal 3 (026)</span>
+                    <input type="date" value={editing.prenatal3 || ''} onChange={(e) => setField('prenatal3', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Pré-natal 4 (027)</span>
+                    <input type="date" value={editing.prenatal4 || ''} onChange={(e) => setField('prenatal4', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Tétano — Dose 1 (029)</span>
+                    <input type="date" value={editing.tetanus1 || ''} onChange={(e) => setField('tetanus1', e.target.value)} />
+                  </label>
+                  <label className="field">
+                    <span>Tétano — Dose 2 (030)</span>
+                    <input type="date" value={editing.tetanus2 || ''} onChange={(e) => setField('tetanus2', e.target.value)} />
                   </label>
                 </div>
               )}

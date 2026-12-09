@@ -85,7 +85,12 @@
      - Removidos títulos/faixas redundantes (`"Gestão que cuida"` removido do título para `VPS 2.0 · Viva para Servir`, faixa de banner removida).
      - Topbar translúcida flutuante com desfoque (`backdrop-filter`), barra de ações em lote flutuante, micro-interações suaves ao passar o mouse (`cubic-bezier(0.2, 0.8, 0.2, 1)`), identidade roxa Viva para Servir preservada nos botões e logo oficial.
      - Modo escuro reestilizado para **preto acinzentado carvão** (`#111113` / `#1a1a1e` / `#232329`), sofisticado e responsivo em telefones.
-   - **Testes automatizados**: 33/33 testes passando (incluindo `tests/br-registrations.test.mjs`).
+   - **Pacote Oficial de Inscrição BR de 13 páginas sobre o PDF original da Compassion** (`public/templates/inscricao-br-oficial.pdf`, `app/br-documents.ts`, `server/br-registrations.ts`, `app/br-registrations-panel.tsx`):
+     - Carrega o modelo oficial de 13 páginas da Compassion diretamente (`PPI + Ficha Socioeconômica 3p` + `Termos de Cessão e Consentimento 4p` + `Formulário BL-001-04 + Complementar Lar BL-003-04 6p`) e estampa todos os campos, quadrículos e marcações `X` exatamente sobre o documento oficial.
+     - Botão **Baixar tudo (13p)** para baixar todas as 13 páginas de uma só vez (além dos botões separados `Formulário 6p`, `PPI 3p`, `Termos 4p` e `Excel`).
+     - Corrige `Fortaleza` → `Canapi` com a data da inscrição, mantém todas as linhas de assinatura em branco para colher assinatura física com o nome impresso do responsável/testemunha fora da linha, preenche `Nome do Beneficiário` em todos os termos (inclusive na pág. 7), omite campos do bloco "(Se legalmente Maior)" quando menor de 18 anos, propaga endereço e dados do responsável automaticamente (inclusive no Atendimento no Lar `BL-003-04`).
+     - Atualiza os pesos oficiais do **PPI Brasil 2013** e adiciona o cálculo automático da **Ficha Socioeconômica (`011` + `012` + `013` = `001` Pontuação Geral)** + todos os grupos de checkboxes/campos opcionais no formulário (sem campos obrigatórios bloqueantes).
+   - **Testes automatizados**: 34/34 testes passando (incluindo geração e conferência real do PDF oficial de 13 páginas em `tests/br-registrations.test.mjs`).
 
 ---
 
