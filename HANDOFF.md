@@ -15,7 +15,9 @@
 
 - **Conta / Team Vercel**: `danieltenorioramos-1111` (`team_Ggx8jbAVV6eXMSwpRZ1SIFTn`), região das Functions: `iad1` (co-localizada com o banco Turso `vps2-equipe-db` em `aws-us-east-1` para menor latência).
 - **Integrações já existentes na conta Vercel**: Resend (Free, 3.000 e-mails/mês).
-- **Regra de ouro**: nunca alterar `vivaparaservir.com`, `responsavel.vivaparaservir.com`, HostGator/WordPress, Live to Serve ou `namelessrio.com` sem pedido explícito.
+- **Regra de ouro**:
+  - Nunca alterar `vivaparaservir.com`, `responsavel.vivaparaservir.com`, HostGator/DNS/Titan Email, Live to Serve ou `namelessrio.com` sem pedido explícito.
+  - **Fluxo obrigatório Protótipo → Oficial**: toda alteração futura deve ser aplicada e validada **primeiro no ambiente de protótipo** (mantido sempre sincronizado com o oficial) e **somente depois de aprovada pelo Daniel** publicada no endereço oficial `https://equipe.vivaparaservir.com`.
 
 ---
 
