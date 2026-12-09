@@ -442,3 +442,26 @@ tbody tr{transition:background .14s ease}
   .att-report-table td,.att-report-table th{padding:8px 6px}
   .ppi-opt-grid{grid-template-columns:1fr}
 }
+
+/* Visual Step-by-Step Wizard for BR Registration */
+.wizard-wrap{display:flex;flex-direction:column;gap:10px;margin:0 0 18px;padding:13px 15px;border:1px solid var(--line);border-radius:14px;background:rgba(103,67,162,.035)}
+.wizard-head{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px}
+.wizard-head small{color:var(--violet);font-weight:700}
+.wizard-progress{height:6px;border-radius:999px;background:rgba(128,128,148,.18);overflow:hidden}
+.wizard-progress-bar{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,#6743a2,#9b72f2);transition:width .28s cubic-bezier(.2,.8,.2,1)}
+.wizard-steps{display:flex;flex-wrap:wrap;gap:6px}
+.wizard-step{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:12px;font-weight:600;transition:all .16s cubic-bezier(.2,.8,.2,1)}
+.wizard-step:hover{border-color:var(--violet);color:var(--ink)}
+.wizard-step.done{border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.1);color:#047857}
+.wizard-step.active{background:var(--violet);border-color:var(--violet);color:#fff;box-shadow:0 4px 12px rgba(103,67,162,.28)}
+.wizard-step-num{width:19px;height:19px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:800;background:rgba(128,128,148,.16)}
+.wizard-step.done .wizard-step-num{background:#10b981;color:#fff}
+.wizard-step.active .wizard-step-num{background:rgba(255,255,255,.24);color:#fff}
+:root[data-theme="dark"] .wizard-wrap{background:#1f1f25;border-color:#2e2e36}
+:root[data-theme="dark"] .wizard-step{background:#25252d;border-color:#34343f;color:#a8a8b5}
+:root[data-theme="dark"] .wizard-step.done{background:rgba(16,185,129,.16);border-color:rgba(16,185,129,.45);color:#6ee7b7}
+:root[data-theme="dark"] .wizard-step.active{background:#7c52c9;border-color:#9d76f2;color:#fff}
+@media(max-width:700px){
+  .wizard-steps{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px}
+  .wizard-step{white-space:nowrap;flex-shrink:0}
+}

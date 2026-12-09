@@ -311,3 +311,81 @@ test('official 13-page Compassion PDF packet renders all 13 pages, PPI Brasil 20
   const form6 = await brDocs.buildOfficialBrPacketBytes(sample, '2026-12-08', tplBytes, [7, 8, 9, 10, 11, 12]);
   assert.equal((await PDFDocument.load(form6)).getPageCount(), 6);
 });
+
+const outImport = join(root, `.tmp-br-import-test-${process.pid}.mjs`);
+buildSync({
+  entryPoints: [join(root, 'app/br-smart-import.ts')],
+  outfile: outImport,
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  packages: 'external',
+});
+const brImport = await import(pathToFileURL(outImport).href);
+try { unlinkSync(outImport); } catch {}
+
+test('Texto Guia decodes structured 3-section paste (Gabriel / Janiely / Marivaldo) and applies age <3 vs >=3 rules', () => {
+  const sampleText = `1. Dados do responsável
+Nome completo: Janiely Maria Barbosa
+CPF/RG: 108.803.024-61
+Data de nascimento: 02/10/1994
+Idade: 32 anos
+Sexo: Feminino
+Naturalidade: Ouro Branco – AL
+Nacionalidade: Brasileira
+Órgão emissor: SSP/AL
+Parentesco com o beneficiário: Mãe
+2. Dados do beneficiário/participante
+Nome completo: Gabriel Barbosa Silva
+CPF: 178.666.324-48
+Data de nascimento: 12/10/2021
+Idade: 5 anos
+Sexo: Masculino
+Naturalidade: Santana do Ipanema – AL
+Nacionalidade: Brasileira
+Nome da mãe: Janiely Maria Barbosa
+Nome do pai: Marivaldo Barbosa Silva
+Matrícula da certidão de nascimento: 003996 01 55 2021 1 00082 205 0062181 27
+Data de registro: 13/10/2021
+3. Dados da residência
+Logradouro: Rua Dom Pedro Segundo
+Número: 612
+Bairro: Centro
+Município: Canapi
+Estado: Alagoas
+CEP: 57530-000
+Complemento: Não informado
+Tipo de comprovante: Conta de água – CASAL
+Titular do comprovante: Carmelita B. da Rocha
+Mês de referência: Setembro de 2026`;
+
+  const bundle = brImport.extractFromText(sampleText, 'Texto guia');
+  const { next } = brImport.applySmartImportToForm({ ...br.BR_DEFAULTS, codeBr: 'BR066500379', household: [] }, bundle, '2026-12-09');
+  assert.equal(next.name, 'Gabriel Barbosa Silva');
+  assert.equal(next.birth, '2021-10-12');
+  assert.equal(next.sex, 'Masculino');
+  assert.equal(next.fundingType, 'Apadrinhamento');
+  assert.equal(next.serviceType, 'Atendimento no Projeto'); // 5 years >= 3
+  assert.equal(next.motherName, 'Janiely Maria Barbosa');
+  assert.equal(next.guardianName, 'Janiely Maria Barbosa');
+  assert.equal(next.motherBirth, '1994-10-02');
+  assert.equal(next.guardianCpf, '108.803.024-61');
+  assert.equal(next.guardianRgIssuer, 'SSP/AL');
+  assert.equal(next.fatherName, 'Marivaldo Barbosa Silva');
+  assert.equal(next.street, 'Rua Dom Pedro Segundo, Centro');
+  assert.equal(next.addressNumber, '612');
+  assert.equal(next.city, 'Canapi');
+  assert.equal(next.state, 'Alagoas');
+  assert.equal(next.zip, '57530-000');
+  assert.equal(next.household.length, 3);
+
+  // Under 3 years => Apadrinhamento + Atendimento no Lar
+  const toddlerText = sampleText.replace('12/10/2021', '12/10/2024');
+  const toddler = brImport.applySmartImportToForm(
+    { ...br.BR_DEFAULTS, codeBr: 'BR066500380', household: [] },
+    brImport.extractFromText(toddlerText, 'Texto guia'),
+    '2026-12-09'
+  ).next;
+  assert.equal(toddler.fundingType, 'Apadrinhamento');
+  assert.equal(toddler.serviceType, 'Atendimento no Lar');
+});

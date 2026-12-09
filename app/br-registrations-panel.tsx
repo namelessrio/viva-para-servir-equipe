@@ -15,7 +15,10 @@ import {
   Lock,
   Upload,
   Sparkles,
+  Check,
+  ChevronLeft,
 } from 'lucide-react';
+import { age } from '../server/policy';
 import {
   BR_BENEFIT_OPTIONS,
   BR_BREASTFEEDING_OPTIONS,
@@ -341,18 +344,51 @@ export default function BrRegistrationsPanel({
   }
 
   const currentTabIdx = TABS.findIndex((t) => t.id === formTab);
+  const prevTab = currentTabIdx > 0 ? TABS[currentTabIdx - 1] : null;
   const nextTab = currentTabIdx >= 0 && currentTabIdx < TABS.length - 1 ? TABS[currentTabIdx + 1] : null;
+
+  function analyzeAndApplyNow() {
+    if (!editing || !pasteText.trim()) return null;
+    const parsed = extractFromText(pasteText, 'Texto guia');
+    if (!parsed.people.length && !parsed.address.street && !parsed.address.zip && !parsed.address.city) {
+      setImportFeedback('Não encontrei campos reconhecíveis no texto. Confira ou pule para digitar manualmente.');
+      return null;
+    }
+    setImportBundle(parsed);
+    const { next, appliedFields, missingCore } = applySmartImportToForm(editing, parsed, state.today);
+    setEditing(next);
+    setPasteText('');
+    setImportFeedback(
+      `Preenchidos automaticamente (${appliedFields.length}): ${appliedFields.join(', ')}.` +
+        (missingCore.length ? ` Confira/complete: ${missingCore.join(', ')}.` : ' Principais campos preenchidos!')
+    );
+    return next;
+  }
 
   async function saveEditing(e?: React.FormEvent, closeAfter = false) {
     if (e) e.preventDefault();
     if (!editing) return;
+    // If user typed Texto Guia and clicked Save directly without clicking Analyze first, apply it automatically!
+    let baseEditing = editing;
+    if (formTab === 'import' && pasteText.trim()) {
+      const parsed = extractFromText(pasteText, 'Texto guia');
+      if (parsed.people.length || parsed.address.street || parsed.address.zip || parsed.address.city) {
+        setImportBundle(parsed);
+        const { next, appliedFields } = applySmartImportToForm(editing, parsed, state.today);
+        baseEditing = next;
+        setPasteText('');
+        if (appliedFields.length) {
+          setImportFeedback(`Texto guia distribuído automaticamente: ${appliedFields.join(', ')}.`);
+        }
+      }
+    }
     // Persist any auto-inferred PPI answers along with explicit ones so they stay saved
-    const mergedPpi = { ...inferPpiFromForm(editing, state.today), ...(editing.ppiAnswers || {}) };
-    const payload = { ...editing, ppiAnswers: mergedPpi };
+    const mergedPpi = { ...inferPpiFromForm(baseEditing, state.today), ...(baseEditing.ppiAnswers || {}) };
+    const payload = { ...baseEditing, ppiAnswers: mergedPpi };
     const r = await act(
       { action: 'saveBrRegistration', data: payload },
       closeAfter || !nextTab
-        ? editing.id
+        ? baseEditing.id
           ? 'Inscrição BR salva.'
           : 'Pré-cadastro BR salvo. Ainda não entra como ativo até ser ativado.'
         : `Etapa salva! Avançando para "${nextTab.label}".`
@@ -402,6 +438,25 @@ export default function BrRegistrationsPanel({
     setEditing((prev) => {
       if (!prev) return prev;
       const next: Row = { ...prev, [k]: v };
+      // Age rule: < 3 years => Apadrinhamento + Atendimento no Lar; >= 3 years => Apadrinhamento + Atendimento no Projeto; unborn => Intervenção de Sobrevivência + Atendimento no Lar
+      if (k === 'unborn') {
+        if (v) {
+          next.fundingType = 'Intervenção de Sobrevivência';
+          next.serviceType = 'Atendimento no Lar';
+        } else if (next.birth) {
+          const a = age(next.birth, state.today);
+          if (a !== null) {
+            next.fundingType = 'Apadrinhamento';
+            next.serviceType = a < 3 ? 'Atendimento no Lar' : 'Atendimento no Projeto';
+          }
+        }
+      } else if (k === 'birth' && v && !next.unborn) {
+        const a = age(v, state.today);
+        if (a !== null) {
+          next.fundingType = 'Apadrinhamento';
+          next.serviceType = a < 3 ? 'Atendimento no Lar' : 'Atendimento no Projeto';
+        }
+      }
       const gIsMother = String(next.guardianIsMother || 'Sim').toLowerCase() !== 'não';
       // Zero rework: keep Mother -> Guardian synced when Mother is the primary guardian
       if (k === 'guardianIsMother' && v === 'Sim') {
@@ -748,7 +803,8 @@ export default function BrRegistrationsPanel({
               </button>
             </header>
 
-            {editing && (
+            {/* Hide downloads while creating a brand-new registration so the screen stays 100% focused on the registration steps */}
+            {editing.id && (
               <div className="document-actions" style={{ marginTop: 0, marginBottom: 14 }}>
                 <button type="button" className="button primary" onClick={() => downloadBrFullPacketPdf(editing, state.today)}>
                   <Download size={15} /> Baixar tudo oficial (13p)
@@ -768,12 +824,39 @@ export default function BrRegistrationsPanel({
               </div>
             )}
 
-            <div className="tabs" style={{ flexWrap: 'wrap' }}>
-              {TABS.map((t) => (
-                <button key={t.id} type="button" className={formTab === t.id ? 'active' : ''} onClick={() => setFormTab(t.id)}>
-                  {t.label}
-                </button>
-              ))}
+            {/* Intuitive visual Step-by-Step Wizard */}
+            <div className="wizard-wrap">
+              <div className="wizard-head">
+                <strong>
+                  Passo {currentTabIdx + 1} de {TABS.length}: {TABS[currentTabIdx]?.label}
+                </strong>
+                <small>{Math.round(((currentTabIdx + 1) / TABS.length) * 100)}% do roteiro</small>
+              </div>
+              <div className="wizard-progress" aria-hidden="true">
+                <span className="wizard-progress-bar" style={{ width: `${((currentTabIdx + 1) / TABS.length) * 100}%` }} />
+              </div>
+              <div className="wizard-steps" role="tablist" aria-label="Etapas da inscrição BR">
+                {TABS.map((t, i) => {
+                  const isActive = formTab === t.id;
+                  const isDone = i < currentTabIdx;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      className={'wizard-step' + (isActive ? ' active' : '') + (isDone ? ' done' : '')}
+                      onClick={() => {
+                        setFormTab(t.id);
+                        dialogRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                    >
+                      <span className="wizard-step-num">{isDone ? <Check size={12} /> : i + 1}</span>
+                      <span>{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             {importFeedback && <p className="notice">{importFeedback}</p>}
@@ -810,16 +893,14 @@ export default function BrRegistrationsPanel({
                       className="button primary"
                       disabled={!pasteText.trim()}
                       onClick={() => {
-                        const parsed = extractFromText(pasteText, 'Texto guia');
-                        if (!parsed.people.length && !parsed.address.street && !parsed.address.zip && !parsed.address.city) {
-                          setImportFeedback('Não encontrei campos reconhecíveis no texto. Confira ou pule para digitar manualmente.');
-                          return;
+                        const applied = analyzeAndApplyNow();
+                        if (applied) {
+                          setFormTab('id');
+                          dialogRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
                         }
-                        setImportBundle(parsed);
-                        setImportFeedback('Texto analisado! Confira abaixo quem é cada pessoa e clique em "Distribuir no formulário".');
                       }}
                     >
-                      <Sparkles size={16} /> Analisar e distribuir texto →
+                      <Sparkles size={16} /> Analisar e preencher formulário →
                     </button>
                     <button type="button" className="button" onClick={() => setFormTab('id')}>
                       Pular e digitar manualmente →
@@ -2021,9 +2102,23 @@ export default function BrRegistrationsPanel({
               )}
 
               <div className="modal-actions">
-                <button type="button" className="button" onClick={() => setEditing(null)}>
-                  Cancelar
-                </button>
+                {prevTab ? (
+                  <button
+                    type="button"
+                    className="button"
+                    style={{ marginRight: 'auto' }}
+                    onClick={() => {
+                      setFormTab(prevTab.id);
+                      dialogRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                  >
+                    <ChevronLeft size={16} /> Etapa anterior ({prevTab.label})
+                  </button>
+                ) : (
+                  <button type="button" className="button" style={{ marginRight: 'auto' }} onClick={() => setEditing(null)}>
+                    Cancelar
+                  </button>
+                )}
                 {nextTab && (
                   <button type="button" disabled={busy} className="button" onClick={() => saveEditing(undefined, true)}>
                     <Save size={15} /> Salvar e fechar
