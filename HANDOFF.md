@@ -115,12 +115,19 @@ node scripts/import-backup.mjs <pasta-extraida-do-backup>
 
 ---
 
-## 6. Estado atual em produção (validado em 08/12/2026)
+## 6. Estado atual em produção (validado em 09/12/2026)
 
-- **URL ativa na Vercel**: https://viva-para-servir-equipe.vercel.app (deploy automático conectado à branch `main` de `namelessrio/viva-para-servir-equipe`).
-- **Dados importados e conferidos em produção**:
-  - 436 participantes, 23 turmas, 801 vínculos, 6.637 frequências, 239 cartas, 407 atendimentos de saúde, 21 voluntários, 184 pontos, 40 registros arquivados e 150 entradas de auditoria no Turso (`vps2-equipe-db`).
-  - 202 fotos de participantes e 111 anexos (PDF/imagem) no **Vercel Blob privado** (`vps2-equipe-files`), validados via `/api/vps2/files` com autenticação.
+- **URLs ativas na Vercel** (`prj_2HViAxKHuXCDLFdlEm0RITMv9RxH`, deploy automático da branch `main` de `namelessrio/viva-para-servir-equipe`):
+  - https://viva-para-servir-equipe.vercel.app
+  - Domínio oficial **`equipe.vivaparaservir.com`** já adicionado e **verificado** (`verified: true`) na Vercel — aguardando apenas a troca do CNAME `equipe` no DNS da HostGator (`custom-domains.chatgpt.site` → `a92724575b4a4ddc.vercel-dns-017.com`).
+- **Conferência de alterações no `equipe.vivaparaservir.com` antigo (09/12/2026)**:
+  - **0 alterações** registradas em `08/12` e `09/12` no aplicativo antigo (último registro: `07/12/2026` às 20h37 — já 100% presente no Turso).
+- **Novidades adicionais publicadas em 09/12/2026** (38/38 testes passando):
+  - **Saúde**: situação `pendente` destacada em **vermelho** e `concluído` em **verde**.
+  - **Correspondências**: botão **Abrir Carta** baixa diretamente o PDF oficial original da Compassion (109 PDFs reais vinculados), importação múltipla de vários PDFs de uma vez com vinculação automática por código BR/código da carta/nome, acesso completo das 4 etapas concedido à **Bia** (junto com Daniel, Doje e Valéria), e visão simplificada para **Professoras** (`Pendente` vermelho ↔ `Entregue` laranja com aviso *Aguardando confirmação* → `Concluída` verde após conferência).
+  - **Inscrição BR**: capacidade atualizada para **35 vagas**, campo `006` (caracteres não latinos) sempre em branco, **Texto Guia** estruturado com preenchimento automático e regra de idade (`< 3` anos Atendimento no Lar / `>= 3` anos Atendimento no Projeto), passo a passo visual numerado (1–10) e cadastro `BR066500379` (Gabriel Barbosa Silva) atualizado no banco.
+- **Dados no banco em produção (Turso `vps2-equipe-db` + Blob privado `vps2-equipe-files`)**:
+  - 436 participantes, 23 turmas, 801 vínculos, 6.637 frequências, 239 cartas, 269 presentes de Natal, 407 atendimentos de saúde, 21 voluntários, 184 pontos, 61 atualizações de perfil, 14+ inscrições BR, 202 fotos e 109 PDFs oficiais de cartas.
 - **Sites existentes preservados**: `vivaparaservir.com` (`viva-para-servir-2`) e `responsavel.vivaparaservir.com` (`viva-para-servir-responsaveis`) não foram alterados.
 
 ## 7. Como alternar entre Antigravity, Gemini e ChatGPT sem perder o fio
