@@ -145,3 +145,48 @@ test('legacy linked household placeholders (child/mother/father) hydrate cleanly
   assert.equal(derived.ppiAnswers['1'], 'C');
   assert.equal(derived.ppiScore, 19);
 });
+
+const outShifts = join(tmpdir(), `vps2-shifts-test-${process.pid}.mjs`);
+buildSync({
+  entryPoints: [join(root, 'server/attendance-shifts.ts')],
+  outfile: outShifts,
+  bundle: true,
+  format: 'esm',
+  platform: 'node',
+  packages: 'external',
+});
+const shiftsMod = await import(pathToFileURL(outShifts).href);
+try { unlinkSync(outShifts); } catch {}
+
+test('next 2 WhatsApp attendance shifts adapt to morning, afternoon, evening and holidays', () => {
+  // Tuesday 2026-12-08 20:58 BRT (23:58Z) -> Wed afternoon (14h30-16h00) + Thu morning (08h30-10h30)
+  const tueNight = shiftsMod.getNextAttendanceShifts(new Date('2026-12-08T23:58:00Z'));
+  assert.equal(tueNight.length, 2);
+  assert.equal(tueNight[0].isoDate, '2026-12-09');
+  assert.equal(tueNight[0].period, 'tarde');
+  assert.equal(tueNight[0].hours, '14h30 às 16h00');
+  assert.equal(tueNight[1].isoDate, '2026-12-10');
+  assert.equal(tueNight[1].period, 'manhã');
+  assert.equal(tueNight[1].hours, '08h30 às 10h30');
+
+  // Thursday 2026-12-10 09:00 BRT (12:00Z) -> Today afternoon + Tomorrow morning
+  const thuMorning = shiftsMod.getNextAttendanceShifts(new Date('2026-12-10T12:00:00Z'));
+  assert.equal(thuMorning[0].isoDate, '2026-12-10');
+  assert.equal(thuMorning[0].period, 'tarde');
+  assert.match(thuMorning[0].label, /^Hoje, quinta-feira/);
+  assert.equal(thuMorning[1].isoDate, '2026-12-11');
+  assert.equal(thuMorning[1].period, 'manhã');
+  assert.match(thuMorning[1].label, /^Amanhã, sexta-feira/);
+
+  // Wednesday 2026-12-09 15:00 BRT (18:00Z) -> Thu morning + Thu afternoon
+  const wedAfternoon = shiftsMod.getNextAttendanceShifts(new Date('2026-12-09T18:00:00Z'));
+  assert.equal(wedAfternoon[0].isoDate, '2026-12-10');
+  assert.equal(wedAfternoon[0].period, 'manhã');
+  assert.equal(wedAfternoon[1].isoDate, '2026-12-10');
+  assert.equal(wedAfternoon[1].period, 'tarde');
+
+  // Global holiday skips 2026-12-09
+  const withHoliday = shiftsMod.getNextAttendanceShifts(new Date('2026-12-08T23:58:00Z'), [{ day: '2026-12-09', groupId: 'all' }]);
+  assert.equal(withHoliday[0].isoDate, '2026-12-10');
+  assert.equal(withHoliday[0].period, 'manhã');
+});

@@ -4,6 +4,7 @@ import { Check, Copy, Gift, MessageCircle, Upload, X } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
 import { readSpreadsheet } from './spreadsheets';
 import { readLettersOrGiftsPDF } from './pdf-import';
+import { formatAttendanceShiftsBlock, getNextAttendanceShifts } from '../server/attendance-shifts';
 
 type Row = Record<string, any>;
 
@@ -36,10 +37,13 @@ export function buildChristmasWhatsAppMessage(params: {
   participantName: string;
   senderName: string;
   hasPending: boolean;
+  noProject?: Array<{ day?: string; groupId?: string }>;
+  now?: Date;
 }): string {
   const guardian = firstName(params.guardianName);
   const participant = String(params.participantName || 'a criança').trim();
   const sender = String(params.senderName || 'Equipe').trim();
+  const shiftsBlock = formatAttendanceShiftsBlock(getNextAttendanceShifts(params.now || new Date(), params.noProject || []));
 
   if (params.hasPending) {
     return (
@@ -47,7 +51,8 @@ export function buildChristmasWhatsAppMessage(params: {
       `Aqui é ${sender}, do *Projeto Viva para Servir*.\n\n` +
       `${participant} está na lista para ganhar o *Presente de Natal*! 🎁\n` +
       `Para que no dia da entrega receba o presente, precisa estar com todas as pendências em dia.\n\n` +
-      `Como consta pendência em aberto, pedimos que venha ao projeto com a criança para atualizarmos tudo. Assim, no dia da entrega não haverá nenhuma pendência e ${participant} receberá o presente!`
+      `Como consta pendência em aberto, pedimos que venha ao projeto com a criança para atualizarmos tudo. Assim, no dia da entrega não haverá nenhuma pendência e ${participant} receberá o presente!` +
+      shiftsBlock
     );
   }
 
@@ -56,7 +61,8 @@ export function buildChristmasWhatsAppMessage(params: {
     `Aqui é ${sender}, do *Projeto Viva para Servir*.\n\n` +
     `${participant} está na lista para ganhar o *Presente de Natal*! 🎁\n` +
     `Para que no dia da entrega receba o presente, precisa estar com todas as pendências em dia.\n\n` +
-    `No momento não consta pendência em aberto no sistema. Caso haja algo para atualizar, pedimos que venha ao projeto com a criança antes da entrega. Em breve confirmaremos o dia!`
+    `No momento não consta pendência em aberto no sistema. Caso haja algo para atualizar, pedimos que venha ao projeto com a criança antes da entrega. Em breve confirmaremos o dia!` +
+    shiftsBlock
   );
 }
 
@@ -161,6 +167,7 @@ export default function GiftPanel({
       participantName: p.name,
       senderName: teacherName,
       hasPending: !!pend.hasPending,
+      noProject: state.noProject || [],
     });
     const phoneDigits = firstWhatsAppDigits(p.phone || '');
     if (phoneDigits) {
@@ -179,6 +186,7 @@ export default function GiftPanel({
       participantName: p.name,
       senderName: teacherName,
       hasPending: !!pend.hasPending,
+      noProject: state.noProject || [],
     });
     const phoneDigits = firstWhatsAppDigits(p.phone || '');
     setMsgModal({ person: p, phoneDigits, senderName: teacherName, hasPending: !!pend.hasPending, text, copied: false });
