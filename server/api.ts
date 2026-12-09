@@ -140,7 +140,7 @@ async function state(u:Actor,month=today().slice(0,7)){
  const realBr=allBrRows.filter((r:any)=>!r.isTest);
  const brActiveCount=realBr.filter((r:any)=>r.status==='ativo').length;
  const brPreCount=realBr.filter((r:any)=>(r.status||'pré-cadastro')==='pré-cadastro').length;
- const brCapacity=30;
+ const brCapacity=35;
  const brRegistrations=can(u,'view','brRegistrations')?{rows:allBrRows,capacity:brCapacity,active:brActiveCount,remaining:Math.max(0,brCapacity-brActiveCount),preregistrations:brPreCount,nextCodeBr:nextBrCode(all.people,allBrRows),nextCodeVps:nextVpsCode(all.people),canActivate:isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id),defaults:{...BR_DEFAULTS,completedOn:today(),ppiDate:today(),completedBy:u.name,ppiInterviewer:u.name}}:null;
  const enrichedPu=(all.profileUpdates||[]).map((item:any)=>{
   const person=allPeopleMap.get(item.personId)||all.people.find((p:any)=>item.code&&(p.codeBr===item.code||p.codeVps===item.code));

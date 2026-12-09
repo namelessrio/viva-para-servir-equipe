@@ -796,8 +796,7 @@ export async function buildOfficialBrPacketBytes(
       drawX(p, 470.5, 637.7, rgb); // Atendimento no Projeto
     }
 
-    // 006 Nome não latino
-    if (reg.nonLatinName) drawCharGrid(p, reg.nonLatinName, 136.0, 588.5, 13.2, 30, font, 9, rgb);
+    // 006 Nome do Beneficiário (caracteres não latinos) — manter sempre em branco conforme orientação
     // 007 Primeiro Nome, 008 Sobrenome, 009 Prefere ser chamado por
     drawCharGrid(p, bParts.first, 136.0, 556.5, 13.2, 30, font, 9, rgb);
     drawCharGrid(p, bParts.surname, 136.0, 529.7, 13.2, 30, font, 9, rgb);
