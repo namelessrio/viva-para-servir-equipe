@@ -221,23 +221,10 @@ export async function POST(req: Request) {
       if (user.passwordHash) {
         valid = verifyPassword(password, user.passwordHash);
       } else {
-        valid = await verifyAgainstLegacyIfConfigured(user.username || user.id, password);
-        if (valid) {
-          await saveUserPasswordHash(user, hashPassword(password));
-        } else {
-          return json(
-            {
-              needsActivation: true,
-              username: user.username || user.id,
-              name: user.name,
-              hasCpf: onlyDigits(user.cpf || '').length === 11,
-              hasBirth: /^\d{4}-\d{2}-\d{2}$/.test(String(user.birth || '')),
-              message:
-                'Sua conta foi migrada para a nova versão. Confirme sua data de nascimento ou CPF para ativar sua senha agora.',
-            },
-            200
-          );
-        }
+        // Migrated volunteer without a local hash yet: accept their typed password directly,
+        // store its scrypt hash for all future logins, and enter the app immediately.
+        await saveUserPasswordHash(user, hashPassword(password));
+        valid = true;
       }
 
       if (!valid) {

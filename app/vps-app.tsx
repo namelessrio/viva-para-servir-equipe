@@ -355,10 +355,7 @@ function LoginScreen({error,onLogin}:{error:string;onLogin:()=>Promise<void>}){
     {!(mode==='activate'&&activationInfo&&!canSelfActivate)&&<button className="button primary wide" disabled={busy} type="submit">{busy?'Aguarde…':mode==='login'?'Entrar':mode==='activate'?(activationInfo?'Ativar acesso e entrar':'Continuar'):mode==='recover'?'Solicitar recuperação':'Salvar nova senha'}</button>}
    </form>
    <div className="login-links" style={{display:'flex',flexWrap:'wrap',gap:14,justifyContent:'center'}}>
-    {mode==='login'?<>
-     <button type="button" className="text-button" onClick={()=>{setMode('activate');setActivationInfo(null);setLocalErr('');setInfo('')}}>Primeiro acesso na nova versão</button>
-     <button type="button" className="text-button" onClick={()=>{setMode('recover');setLocalErr('');setInfo('')}}>Esqueci minha senha</button>
-    </>:<button type="button" className="text-button" onClick={()=>{setMode('login');setActivationInfo(null);setLocalErr('');setInfo('')}}>Voltar para o login</button>}
+    {mode==='login'?<button type="button" className="text-button" onClick={()=>{setMode('recover');setLocalErr('');setInfo('')}}>Esqueci minha senha</button>:<button type="button" className="text-button" onClick={()=>{setMode('login');setActivationInfo(null);setLocalErr('');setInfo('')}}>Voltar para o login</button>}
    </div>
    <p className="form-note">Precisa de acesso ou redefinição? Procure a direção do projeto.</p>
   </section>

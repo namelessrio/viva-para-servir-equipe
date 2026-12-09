@@ -75,11 +75,10 @@ await test('letter and gift spreadsheet codes update the same record and preserv
   preview=await call({action:'importPreview',kind,rows:source},'doje');assert.equal(preview.data.plan[0].operation,'atualizar');
  }
 });
-await test('first-login profile is mandatory for real teachers; only own profile can be completed',async()=>{
+await test('teachers enter the app directly without mandatory onboarding; optional own profile updates still work',async()=>{
  fixture('users',{id:'onboarding-teacher',name:'Nome provisório',role:'professor',groups:['F'],active:true,email:'teacher@example.invalid'});
  const identity={'oai-authenticated-user-id':'teacher-id','oai-authenticated-user-email':'teacher@example.invalid'};
- const before=await call(undefined,'daniel',identity);assert.equal(before.data.actor.id,'onboarding-teacher');assert.equal(before.data.onboardingRequired,true);assert.equal(before.data.users.length,0);
- assert.equal((await call({action:'attendance',classId:'F',day:before.data.today,entries:[]},'daniel',identity)).status,403);
+ const before=await call(undefined,'daniel',identity);assert.equal(before.data.actor.id,'onboarding-teacher');assert.equal(before.data.onboardingRequired,false);assert.equal(before.data.users.length,0);
  const data={...before.data.selfProfile,name:'Professor de Exemplo',birth:'1990-03-20',phone:'82900000000',cpf:'11144477735'};
  assert.equal((await call({action:'selfProfile',data:{...data,cpf:'123'}},'daniel',identity)).status,400);
  assert.equal((await call({action:'selfProfile',data},'daniel',identity)).status,200);
