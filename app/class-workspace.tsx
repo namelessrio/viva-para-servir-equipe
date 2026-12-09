@@ -1,6 +1,16 @@
 'use client';
 import { useState } from 'react';
+import { ClipboardCheck, Phone } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
+import { age } from '../server/policy';
+import { programDisplayLabel } from '../server/br-registrations';
+import { teacherColor } from '../server/schedule-view';
+
+function fmtBirth(v?: string) {
+  if (!v) return '—';
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : v;
+}
 
 export default function ClassWorkspace({
   groupId,
@@ -26,162 +36,159 @@ export default function ClassWorkspace({
   contactsUrl: string;
 }) {
   const c = (state.classes || []).find((x: any) => x.id === groupId);
-  if (!c) return null;
   const [search, setSearch] = useState('');
   const [candidate, setCandidate] = useState('');
+  if (!c) return null;
+
   const dir = state.actor.role === 'diretor' && state.actor.id === 'daniel';
-  const members = state.people.filter(
+  const activeMembers = (state.people || [])
+    .filter((p: any) => p.status !== 'inativo' && p.classIds?.includes(c.id))
+    .sort((a: any, b: any) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
+
+  const members = activeMembers.filter(
     (p: any) =>
-      p.classIds?.includes(c.id) &&
-      (!search || (p.name + ' ' + (p.codeBr || '') + ' ' + (p.codeVps || '')).toLowerCase().includes(search.toLowerCase()))
+      !search ||
+      `${p.name || ''} ${p.codeBr || ''} ${p.codeVps || ''} ${p.guardian || ''} ${p.phone || ''}`
+        .toLowerCase()
+        .includes(search.toLowerCase())
   );
-  
+
+  const color = teacherColor(c.teacher || '', c.name || '');
+
   return (
     <>
-      <section className="card">
+      <section className="card" style={{ borderTop: `4px solid ${color}` }}>
         <div className="section-head">
           <div>
-            <h2>{c.name}</h2>
-            <p>
-              {c.teacher} · {c.program}
-            </p>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <h2>{c.name}</h2>
+              <span className="badge" style={{ backgroundColor: color, color: '#fff' }}>
+                {c.teacher}
+              </span>
+              <span className="badge gray">{activeMembers.length} ativo(s)</span>
+            </div>
+            <p>{c.schedule || 'Horário não informado'}</p>
           </div>
           <div className="enrollment-actions">
             <button className="button primary" onClick={openAttendance}>
-              Abrir frequência
+              <ClipboardCheck size={16} /> Abrir chamada
             </button>
             {state.permissions.classes?.save && (
               <button className="button" onClick={() => edit(c)}>
-                Editar dados da turma
+                Editar turma
               </button>
             )}
             <a className="button" href={contactsUrl} target="_blank" rel="noopener noreferrer">
-              Contatos / exportar Excel
+              Contatos / Excel
             </a>
           </div>
         </div>
-        <dl className="details-grid">
-          {[
-            ['Horário', c.schedule],
-            ['Local', c.location],
-            ['Capacidade', c.capacity || 'Não informada'],
-            ['Observações', c.notes],
-          ].map(([key, value]) => (
-            <div key={key}>
-              <dt>{key}</dt>
-              <dd>{value || 'Não informado'}</dd>
-            </div>
-          ))}
-        </dl>
       </section>
-      <div className="class-workspace-grid">
-        <section className="card">
-          <div className="section-head">
-            <h2>Participantes · {members.length}</h2>
-            <input
-              aria-label="Buscar participante da turma"
-              placeholder="Nome ou código"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+
+      <section className="card">
+        <div className="section-head">
+          <div>
+            <h2>Participantes da turma · {members.length}</h2>
+            <p>Toque em qualquer participante para ver todos os dados e editar o cadastro.</p>
           </div>
-          {dir && (
-            <form
-              className="filters"
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (
-                  await act(
-                    {
-                      action: 'workshopChange',
-                      personId: candidate,
-                      fromId: '',
-                      toId: c.id,
-                      reason: 'Matrícula adicionada pela direção.',
-                    },
-                    'Participante incluído na turma.'
-                  )
+          <input
+            aria-label="Buscar participante da turma"
+            placeholder="Buscar nome, código ou telefone"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+
+        {dir && (
+          <form
+            className="filters"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (
+                await act(
+                  {
+                    action: 'workshopChange',
+                    personId: candidate,
+                    fromId: '',
+                    toId: c.id,
+                    reason: 'Matrícula adicionada pela direção.',
+                  },
+                  'Participante incluído na turma.'
                 )
-                  setCandidate('');
-              }}
+              )
+                setCandidate('');
+            }}
+          >
+            <select
+              aria-label="Adicionar participante à turma"
+              required
+              value={candidate}
+              onChange={(e) => setCandidate(e.target.value)}
             >
-              <select
-                aria-label="Adicionar participante à turma"
-                required
-                value={candidate}
-                onChange={(e) => setCandidate(e.target.value)}
-              >
-                <option value="">Adicionar participante existente…</option>
-                {state.people
-                  .filter((p: any) => !p.classIds?.includes(c.id))
-                  .map((p: any) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-              </select>
-              <button className="button" disabled={busy || !candidate}>
-                Adicionar à turma
-              </button>
-            </form>
-          )}
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Participante</th>
-                  <th>Responsável / telefone</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {members.map((p: any) => (
-                  <tr key={p.id}>
-                    <td>
-                      <button className="person-cell" onClick={() => openPerson(p)}>
-                        <ParticipantAvatar person={p} profile={profile} />
-                        <span>
-                          <strong>{p.name}</strong>
-                          <small>{p.codeVps || p.codeBr}</small>
-                        </span>
-                      </button>
-                    </td>
-                    <td>
-                      {p.guardian || p.mother || p.father || 'Não informado'}
-                      <small>{p.phone || 'Telefone não informado'}</small>
-                    </td>
-                    <td>
-                      {(dir || (state.actor.role === 'professor' && ['oficina', 'regular_jiu'].includes(c.type))) && (
-                        <button className="button" onClick={() => changeEnrollment(p, c.id)}>
-                          {dir ? 'Mover / remover' : 'Solicitar alteração'}
-                        </button>
-                      )}
-                    </td>
-                  </tr>
+              <option value="">Adicionar participante existente…</option>
+              {(state.people || [])
+                .filter((p: any) => p.status !== 'inativo' && !p.classIds?.includes(c.id))
+                .sort((a: any, b: any) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'))
+                .map((p: any) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.codeBr || p.codeVps || 'sem código'})
+                  </option>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-        <aside className="card class-contacts">
-          <h2>Responsáveis</h2>
-          <a className="text-button" href={contactsUrl} target="_blank" rel="noopener noreferrer">
-            Abrir contatos em nova aba
-          </a>
-          {members.map((p: any) => (
-            <article className="contact-person" key={p.id}>
-              <div className="person-cell">
-                <ParticipantAvatar person={p} profile={profile} />
-                <strong>{p.name}</strong>
-              </div>
-              <span>{p.guardian || 'Responsável não informado'}</span>
-              {p.mother && p.mother !== p.guardian && <span>Mãe: {p.mother}</span>}
-              {p.father && p.father !== p.guardian && <span>Pai: {p.father}</span>}
-              <span>{p.phone || 'Telefone não informado'}</span>
-            </article>
-          ))}
-        </aside>
-      </div>
+            </select>
+            <button className="button" disabled={busy || !candidate}>
+              Adicionar à turma
+            </button>
+          </form>
+        )}
+
+        <div className="class-member-list">
+          {members.map((p: any) => {
+            const years = age(p.birth, state.today);
+            const codeText = [p.codeBr, p.codeVps].filter(Boolean).join(' · ') || 'Sem código';
+            const cleanTel = String(p.phone || '').split(/[\/;,|]/)[0].replace(/[^+0-9]/g, '');
+            return (
+              <article key={p.id} className="class-member-card">
+                <button type="button" className="person-cell class-member-main" onClick={() => openPerson(p)}>
+                  <ParticipantAvatar person={p} profile={profile} />
+                  <span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                      <strong>{p.name}</strong>
+                      {(p.programs || []).map((pr: string) => (
+                        <span key={pr} className={'badge ' + (pr === 'VPS' ? 'blue' : pr === 'Sobrevivência' ? 'green' : 'purple')}>
+                          {programDisplayLabel(pr)}
+                        </span>
+                      ))}
+                    </div>
+                    <small>
+                      <strong>{codeText}</strong> · {years !== null ? `${years} anos` : 'Idade n/i'} · Nasc.: {fmtBirth(p.birth)}
+                    </small>
+                    <small>
+                      Resp.: {p.guardian || p.mother || p.father || 'Não informado'}
+                      {p.phone ? ` · ${p.phone}` : ' · Sem telefone'}
+                    </small>
+                  </span>
+                </button>
+                <div className="class-member-actions">
+                  {cleanTel && (
+                    <a className="button" href={`tel:${cleanTel}`} title={`Ligar para ${p.phone}`}>
+                      <Phone size={14} /> {p.phone.split(/[\/;,|]/)[0].trim()}
+                    </a>
+                  )}
+                  <button type="button" className="button primary" onClick={() => openPerson(p)}>
+                    Ver / Editar
+                  </button>
+                  {(dir || (state.actor.role === 'professor' && ['oficina', 'regular_jiu'].includes(c.type))) && (
+                    <button type="button" className="button" onClick={() => changeEnrollment(p, c.id)}>
+                      {dir ? 'Mover / remover' : 'Solicitar mudança'}
+                    </button>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+          {!members.length && <p className="empty">Nenhum participante ativo encontrado nesta turma.</p>}
+        </div>
+      </section>
     </>
   );
 }
