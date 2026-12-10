@@ -83,20 +83,28 @@ export default function ProfileUpdatesPanel({
   });
 
   function exportList() {
-    const out = filtered.map((u) => ({
-      Código: u.code,
-      Participante: u.name,
-      Turmas: (u.assignedClassNames || []).join(', '),
-      Professores: (u.assignedTeacherNames || []).join(', '),
-      Situação: u.status === 'completed' ? 'Sem pendências (Concluído)' : u.status === 'reported' ? 'Informado pela equipe' : 'Pendente',
-      Revisão: u.reviewStatus || '',
-      Itens_pendentes: (u.needs || []).join(' | '),
-      Itens_realizados: (u.doneItems || []).join(' | '),
-      Motivos_retorno: u.returnReasons || '',
-      Última_foto: u.lastPhotoDate || '',
-      Observação: [u.completionMethod, u.comments].filter(Boolean).join(' · '),
-      Concluído_em: u.completedAt || '',
-    }));
+    const out = filtered.map((u) => {
+      const person = personById(u.personId);
+      return {
+        Código: u.code,
+        Participante: u.name,
+        Turmas: (u.assignedClassNames || []).join(', '),
+        Professores: (u.assignedTeacherNames || []).join(', '),
+        'Peso (kg)': u.weight || person.weight || '',
+        Altura: u.height || person.height || '',
+        Escola: u.schoolName || person.schoolName || '',
+        'Série / Ano': u.grade || person.grade || '',
+        Escolaridade: u.education || person.education || '',
+        Situação: u.status === 'completed' ? 'Sem pendências (Concluído)' : u.status === 'reported' ? 'Informado pela equipe' : 'Pendente',
+        Revisão: u.reviewStatus || '',
+        Itens_pendentes: (u.needs || []).join(' | '),
+        Itens_realizados: (u.doneItems || []).join(' | '),
+        Motivos_retorno: u.returnReasons || '',
+        Última_foto: u.lastPhotoDate || '',
+        Observação: [u.completionMethod, u.comments].filter(Boolean).join(' · '),
+        Concluído_em: u.completedAt || '',
+      };
+    });
     if (!out.length) return;
     download(
       xlsx(out, 'Pendências'),
@@ -316,6 +324,17 @@ export default function ProfileUpdatesPanel({
                       <small>{(item.assignedTeacherNames || []).join(', ') || '—'}</small>
                     </td>
                     <td style={{ whiteSpace: 'normal', minWidth: 240 }}>
+                      {(item.weight || person.weight || item.height || person.height || item.schoolName || person.schoolName || item.grade || person.grade) && (
+                        <small style={{ display: 'block', marginBottom: 6, color: 'var(--ink)' }}>
+                          {[
+                            (item.weight || person.weight) ? `Peso: ${item.weight || person.weight} kg` : '',
+                            (item.height || person.height) ? `Altura: ${item.height || person.height}` : '',
+                            [item.schoolName || person.schoolName, item.grade || person.grade, item.education || person.education].filter(Boolean).join(' · '),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </small>
+                      )}
                       <div className="badges" style={{ flexWrap: 'wrap', gap: 4 }}>
                         {(item.needs || []).map((n: string) => (
                           <span
