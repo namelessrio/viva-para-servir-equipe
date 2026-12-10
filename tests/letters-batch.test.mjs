@@ -109,3 +109,38 @@ test('letter permissions grant Bia full 4-stage access and restrict teachers to 
   assert.equal(policy.canTransition(teacher, 'conferida', 'pendente'), false);
   assert.equal(policy.canTransition(teacher, 'enviada', 'entrega_conferir'), false);
 });
+
+test('VPS letter codes auto-increment per participant and type and parse cleanly from PDFs', async () => {
+  const vps = await loadTs('server/vps-letters.ts');
+  const batch = await loadTs('app/letter-pdf-batch.ts');
+
+  const person = { id: 'p39', codeVps: 'VPS0665039' };
+  const existing = [
+    { id: 'l1', personId: 'p39', program: 'VPS', type: 'Carta de Primeiro Contato', letterCode: 'VPS0665039-PC-01' },
+    { id: 'l2', personId: 'p39', program: 'VPS', type: 'Carta de Relacionamento', letterCode: 'VPS0665039-RL-01' },
+    { id: 'l3', personId: 'p39', program: 'VPS', type: 'Carta de Relacionamento', letterCode: 'VPS0665039-RL-02' },
+  ];
+
+  assert.equal(vps.nextVpsLetterCode(person, 'Carta de Primeiro Contato', existing), 'VPS0665039-PC-02');
+  assert.equal(vps.nextVpsLetterCode(person, 'Carta Programada', existing), 'VPS0665039-PR-01');
+  assert.equal(vps.nextVpsLetterCode(person, 'Carta de Relacionamento', existing), 'VPS0665039-RL-03');
+  assert.equal(vps.nextVpsLetterCode(person, 'Carta de Agradecimento', existing), 'VPS0665039-AG-01');
+
+  const parsed = batch.parseCompassionLetterFile('VPS0665039-AG-01.pdf');
+  assert.equal(parsed.program, 'VPS');
+  assert.equal(parsed.codeVps, 'VPS0665039');
+  assert.equal(parsed.letterCode, 'VPS0665039-AG-01');
+  assert.equal(parsed.type, 'Carta de Agradecimento');
+
+  // Health evaluation normalization & stage resolution: OK -> realizado, F. AVALIAÇÃO -> pendente, past deadline -> atrasado
+  assert.equal(vps.normalizeHealthStatus('OK'), 'realizado');
+  assert.equal(vps.normalizeHealthStatus('F. AVALIAÇÃO'), 'pendente');
+  assert.equal(vps.isHealthCompletedStatus('realizado'), true);
+  assert.equal(vps.isHealthCompletedStatus('realizada'), true);
+  assert.equal(vps.isHealthCompletedStatus('concluído'), true);
+  assert.equal(vps.isHealthCompletedStatus('pendente'), false);
+  assert.equal(vps.isHealthCompletedStatus('atrasado'), false);
+  assert.equal(vps.resolveHealthStage({ status: 'pendente', nextDay: '2026-12-01' }, '2026-12-10'), 'atrasado');
+  assert.equal(vps.resolveHealthStage({ status: 'pendente', nextDay: '2026-12-20' }, '2026-12-10'), 'pendente');
+  assert.equal(vps.resolveHealthStage({ status: 'realizado', nextDay: '2026-12-01' }, '2026-12-10'), 'realizado');
+});

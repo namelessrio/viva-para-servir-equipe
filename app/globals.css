@@ -138,6 +138,12 @@ select{
 .badge.stage-entrega_conferir{background:#ea580c !important;color:#ffffff !important;font-weight:700}
 .badge.stage-conferida{background:#facc15 !important;color:#1c1917 !important;font-weight:700}
 .badge.stage-enviada{background:#2563eb !important;color:#ffffff !important;font-weight:700}
+.status-select.health-pendente{background-color:#ea580c !important;border-color:#c2410c !important;color:#ffffff !important;min-width:155px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important}
+.status-select.health-atrasado{background-color:#dc2626 !important;border-color:#b91c1c !important;color:#ffffff !important;min-width:155px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important}
+.status-select.health-realizado{background-color:#2563eb !important;border-color:#1d4ed8 !important;color:#ffffff !important;min-width:155px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E") !important}
+.badge.health-pendente{background:#ea580c !important;color:#ffffff !important;font-weight:700}
+.badge.health-atrasado{background:#dc2626 !important;color:#ffffff !important;font-weight:700}
+.badge.health-realizado{background:#2563eb !important;color:#ffffff !important;font-weight:700}
 
 /* Windows 11 Fluent + Modern Instagram Floating Minimalist Polish */
 :root{

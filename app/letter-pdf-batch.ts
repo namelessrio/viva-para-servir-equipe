@@ -1,5 +1,7 @@
 // Helpers for finding real attached letter PDFs and batch-importing multiple Compassion/VPS letter PDFs.
 
+import { vpsLetterTypeFromCode } from '../server/vps-letters';
+
 type Row = Record<string, any>;
 
 function norm(s: string): string {
@@ -75,11 +77,16 @@ export function parseCompassionLetterFile(fileName: string, pageText = ''): Pars
   const vpsMatch = /\bVPS\s*0665\s*(\d{3,6})\b/i.exec(combined);
   if (vpsMatch) codeVps = `VPS0665${vpsMatch[1]}`;
 
-  // Extract letter code: Compassion C0101519282 or VPS-PC-SAI-2026-VPS0665054
+  // Extract letter code: Compassion C0101519282, new VPS0665039-RL-01, or legacy VPS-PC-SAI-2026-VPS0665054
   let letterCode = '';
+  let vpsTypeCodeMatch = '';
   const compassionCode = /\b(C0\d{7,12})\b/i.exec(combined);
+  const newVpsCode = /\b(VPS0665\d{3,6}-(PC|PR|RL|AG)-\d{2,4})\b/i.exec(combined);
   if (compassionCode) {
     letterCode = compassionCode[1].toUpperCase();
+  } else if (newVpsCode) {
+    letterCode = newVpsCode[1].toUpperCase();
+    vpsTypeCodeMatch = newVpsCode[2].toUpperCase();
   } else {
     const vpsLetterCode = /\b(VPS-[A-Z0-9-]{6,32})\b/i.exec(combined);
     if (vpsLetterCode) letterCode = vpsLetterCode[1].toUpperCase();
@@ -89,17 +96,21 @@ export function parseCompassionLetterFile(fileName: string, pageText = ''): Pars
   const tmplMatch = /\b(BR-[A-Z]-[A-Z0-9-]+?)(?=-BR0665|\s|$)/i.exec(name);
   const templateCode = tmplMatch ? tmplMatch[1].toUpperCase() : '';
 
-  const program: 'BR' | 'VPS' = codeVps && !codeBr ? 'VPS' : letterCode.startsWith('VPS-') ? 'VPS' : 'BR';
+  const program: 'BR' | 'VPS' = codeVps && !codeBr ? 'VPS' : letterCode.startsWith('VPS') ? 'VPS' : 'BR';
 
   // Infer letter type
   const textNorm = norm(combined);
-  let type = program === 'VPS' ? 'Relacionamento' : 'Carta Programada';
-  if (/^BR-A-/i.test(templateCode) || /novo padrinho|welcome|primeiro contato/.test(textNorm)) {
-    type = program === 'VPS' ? 'Primeiro contato' : 'Carta de Novo Padrinho';
+  let type = program === 'VPS' ? 'Carta de Relacionamento' : 'Carta Programada';
+  if (vpsTypeCodeMatch) {
+    type = vpsLetterTypeFromCode(vpsTypeCodeMatch);
+  } else if (/^BR-A-/i.test(templateCode) || /novo padrinho|welcome|primeiro contato/.test(textNorm)) {
+    type = program === 'VPS' ? 'Carta de Primeiro Contato' : 'Carta de Novo Padrinho';
   } else if (/^BR-B-/i.test(templateCode) || /agradec|thank|presente|gift/.test(textNorm)) {
-    type = 'Agradecimento';
+    type = program === 'VPS' ? 'Carta de Agradecimento' : 'Agradecimento';
   } else if (/^BR-D-/i.test(templateCode) || /reciproc|sponsor letter/.test(textNorm)) {
-    type = 'Carta Recíproca';
+    type = program === 'VPS' ? 'Carta de Relacionamento' : 'Carta Recíproca';
+  } else if (program === 'VPS' && /programad/.test(textNorm)) {
+    type = 'Carta Programada';
   }
 
   // Extract participant name hint from Compassion PDF header: "BR066500026 - Julia - Female - 5"

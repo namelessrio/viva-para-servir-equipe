@@ -10,6 +10,7 @@ import {readSessionFromRequest,hashPassword} from './auth';
 import {can,isDirector,ownPerson,personView,projectState,profiles,validDay,canTransition,letterStage,validateReplacement,csvCell,monday,age,type Actor} from './policy';
 import {demonstration} from './demo';
 import {BR_DEFAULTS,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,nextBrCode,nextVpsCode,normalizeSex} from './br-registrations';
+import {isHealthCompletedStatus,nextVpsLetterCode,normalizeHealthStatus,normalizeVpsLetterType} from './vps-letters';
 const db=()=>env.DB!;
 const stamp=()=>new Date().toISOString();
 async function globalRevision(){const r=await db().prepare("SELECT COALESCE((SELECT MAX(rowid) FROM vps2_audit),0) || ':' || CASE WHEN EXISTS(SELECT 1 FROM vps2_settings WHERE id='migration_complete') THEN 'copied' WHEN EXISTS(SELECT 1 FROM vps2_settings WHERE id='migration_manifest') THEN 'copying' ELSE 'none' END AS value").first<any>();return String(r?.value||'0:none')} 
@@ -70,15 +71,18 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
   if(kind==='attendance'){if(cancelledDay(b.day,b.classId,await rows('noProject')))fail('Não houve atividade nesta data. Corrija o calendário antes de lançar frequência.');if(!validDay(b.day)||b.day>today())fail('Use uma data válida até hoje.');if(!['P','F','JF'].includes(b.status))fail('Marcação inválida.');const g=await get('classes',b.classId);if(!g||!p.classIds?.includes(g.id)||u.role==='professor'&&!u.groups.includes(g.id))fail('Turma ou vínculo não autorizado.',403);b.slot=Number(b.slot||1);if(![1,2].includes(b.slot)||g.type!=='lar'&&b.slot!==1)fail('Atendimento inválido.');b.reason=str(b.reason,1000);if(b.status==='JF'&&b.reason.length<3)fail('Informe a justificativa da falta.');if(!previous)b.originalStatus=b.status;else b.originalStatus=previous.originalStatus||previous.status;b.actor=u.id;delete b.autoCompensated;delete b.autoSourceId}
   if(kind==='gifts'){b.giftCode=required(b.giftCode,'o código do presente',80);if((await rows('gifts',true)).some(x=>x.id!==b.id&&x.giftCode===b.giftCode))fail('Código de presente já cadastrado.');b.description=str(b.description,3000);b.pending=str(b.pending,3000);b.status=required(b.status,'a situação',100);if(b.due&&!validDay(b.due))fail('Prazo inválido.');if(b.day&&!validDay(b.day))fail('Data inválida.')}
   if(kind==='letters'){
-   b.letterCode=required(b.letterCode||letterCode(b),'o código da carta',100);if((await rows('letters',true)).some(x=>x.id!==b.id&&letterCode(x)===b.letterCode))fail('Código de carta já cadastrado.');
+   const allLetters=await rows('letters',true);
    if(!['VPS','BR'].includes(b.program))fail('Selecione VPS ou BR para a carta.');if(!(p.programs?.includes(b.program)||(b.program==='BR'&&p.programs?.includes('Sobrevivência'))))fail('O participante não pertence ao programa da carta.');
-   b.type=required(b.type||'Carta Programada','o tipo de carta',200);if(b.due&&!validDay(b.due))fail('Prazo inválido.');
+   b.type=b.program==='VPS'?normalizeVpsLetterType(b.type||'Carta de Relacionamento'):required(b.type||'Carta Programada','o tipo de carta',200);
+   if(b.program==='VPS'&&!str(b.letterCode,100)){b.letterCode=nextVpsLetterCode(p,b.type,allLetters,b.id);}
+   b.letterCode=required(b.letterCode||letterCode(b),'o código da carta',100);if(allLetters.some(x=>x.id!==b.id&&letterCode(x)===b.letterCode))fail('Código de carta já cadastrado.');
+   if(b.due&&!validDay(b.due))fail('Prazo inválido.');
    if(!canTransition(u,previous?.status??'pendente',b.status))fail('Transição de situação não permitida para este perfil.',403);
    b.body=str(b.body,15000);b.teacherId=str(b.teacherId||u.id,100);b.sponsorId=str(b.sponsorId,100);
    if(b.sponsorId){const s=await get('sponsors',b.sponsorId);if(!s||!s.personIds?.includes(p.id))fail('O padrinho precisa estar vinculado ao participante.');}
    if(u.role==='professor'){if(!previous)fail('A criação da solicitação de carta cabe à equipe.',403);b.letterCode=letterCode(previous);b.program=previous.program;b.personId=previous.personId;b.sponsorId=previous.sponsorId;b.type=previous.type;b.due=previous.due;b.teacherId=previous.teacherId}
   }
-  if(kind==='health'){if(!validDay(b.day)||b.day>today())fail('Data do atendimento inválida.');if(b.nextDay&&!validDay(b.nextDay))fail('Data de retorno inválida.');b.professional=required(b.professional,'o profissional',150);b.type=required(b.type,'o tipo de atendimento',100);for(const k of ['needs','referral','notes'])b[k]=str(b[k],5000);if(!['pendente','em acompanhamento','agendado','concluído'].includes(b.status))fail('Situação inválida.')}
+  if(kind==='health'){if((b.day||previous?.recordKind!=='summary')&&(!validDay(b.day)||b.day>today()))fail('Data do atendimento inválida.');if(b.nextDay&&!validDay(b.nextDay))fail('Data de retorno inválida.');b.professional=previous?.recordKind==='summary'?str(b.professional,150):required(b.professional,'o profissional',150);b.type=required(b.type,'o tipo de atendimento',100);for(const k of ['needs','referral','notes'])b[k]=str(b[k],5000);if(!['pendente','atrasado','realizado','realizada','em acompanhamento','agendado','concluído'].includes(b.status))fail('Situação inválida.')}
  }
  if(kind==='sponsors'){b.name=required(b.name,'o nome',150);b.email=required(b.email,'o e-mail',254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email))fail('E-mail inválido.');if((await rows('sponsors')).some(s=>s.id!==b.id&&s.email===b.email))fail('E-mail de padrinho já cadastrado.');b.country=required(b.country,'o país',80);b.notes=str(b.notes,2000);b.personIds=Array.isArray(b.personIds)?[...new Set(b.personIds)]:[];const ps=await rows('people');if(b.personIds.some((personId:string)=>!ps.some(p=>p.id===personId&&p.programs?.includes('VPS'))))fail('Vincule somente participantes do programa próprio VPS.');if(!['ativo','pendente','inativo'].includes(b.status))fail('Situação inválida.')}
  return b;
@@ -161,7 +165,7 @@ async function state(u:Actor,month=today().slice(0,7)){
  const participantPendingSummary:Record<string,{hasPending:boolean;letters:number;health:number;profileUpdate:number;gifts:number}>={};
  for(const p of visiblePeople){
   const lCount=(all.letters||[]).filter((l:any)=>l.personId===p.id&&['pendente','entrega_conferir'].includes(letterStage(l.status))).length;
-  const hCount=(all.health||[]).filter((h:any)=>h.personId===p.id&&String(h.status||'').toLowerCase()!=='concluído'&&String(h.status||'').toLowerCase()!=='concluido').length;
+  const hCount=(all.health||[]).filter((h:any)=>h.personId===p.id&&!isHealthCompletedStatus(h.status)).length;
   const puCount=(all.profileUpdates||[]).filter((uItem:any)=>(uItem.personId===p.id||(uItem.code&&(uItem.code===p.codeBr||uItem.code===p.codeVps)))&&uItem.status!=='completed').length;
   const gCount=(all.gifts||[]).filter((g:any)=>g.personId===p.id&&String(g.status||'').toLowerCase()!=='entregue'&&Boolean(String(g.pending||'').trim())).length;
   participantPendingSummary[p.id]={hasPending:lCount+hCount+puCount+gCount>0,letters:lCount,health:hCount,profileUpdate:puCount,gifts:gCount};
@@ -188,7 +192,8 @@ function parseImport(kind:string,input:any[],people:any[],existing:any[]){
  const normal=(v:string)=>v.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');let plan:any[]=[],errors:any[]=[],seen=new Set();
  input.forEach((raw:any,i:number)=>{try{
   const r=Object.fromEntries(Object.entries(raw).map(([k,v])=>[normal(k),v]));const val=(...keys:string[])=>{for(const k of keys)if(r[normal(k)]!==undefined&&r[normal(k)]!=='')return r[normal(k)];return undefined};
-  const code=str(val('codigo','codigo_participante','codigo do participante','BR','VPS','codeBr','codeVps'),30);if(!code)throw Error('Informe um código BR ou VPS.');
+  const rawIdAsCode=str(val('id'),30).toUpperCase();
+  const code=str(val('codigo','codigo_participante','codigo do participante','BR','VPS','codeBr','codeVps'),30)||(/^(BR|VPS)\d+$/i.test(rawIdAsCode)?rawIdAsCode:'');if(!code)throw Error('Informe um código BR ou VPS.');
   const rowKey=kind==='attendance'?code+':'+str(val('data','day'))+':'+str(val('turma','classId'))+':'+str(val('atendimento','slot')||1):kind==='people'?code:code+':'+(str(val('id','codigo_carta','codigo da carta','codigo_presente','codigo do presente'))||i);if(seen.has(rowKey))throw Error('Registro repetido no arquivo.');seen.add(rowKey);
   const p=people.find(p=>p.codeBr===code||p.codeVps===code);let data:any;
   if(kind==='people'){
@@ -199,7 +204,7 @@ function parseImport(kind:string,input:any[],people:any[],existing:any[]){
    if(kind==='attendance'){const day=str(val('data','day'),10),classId=str(val('turma','classId'),100),slot=Number(val('atendimento','slot')||1);data={...data,id:p.id+':'+classId+':'+day+':'+slot,day,classId,slot,status:str(val('presenca','status')),reason:str(val('justificativa','reason'),1000)};const current=existing.find(x=>x.personId===p.id&&x.classId===classId&&x.day===day&&Number(x.slot||1)===slot);if(current){data.id=current.id;data.version=current.version}}
    if(kind==='letters')data={...data,letterCode:externalCode||old?.letterCode,program:(val('programa')??old?.program)||p.programs[0],type:(val('tipo')??old?.type)||'Relacionamento',status:(val('situacao')??old?.status)||'pendente',due:(val('prazo')??old?.due)||'',body:(val('texto')??old?.body)||'',sponsorId:old?.sponsorId||''};
    if(kind==='gifts')data={...data,giftCode:externalCode||old?.giftCode||'',description:(val('descricao','presente')??old?.description)||'',category:(val('categoria','tipo')??old?.category)||(/natal|christmas/i.test(String(val('descricao','presente')||externalCode||''))?'natal':'padrinho'),pending:(val('pendencias','pendencia')??old?.pending)||'',status:(val('situacao','status')??old?.status)||'pendente',due:(val('prazo')??old?.due)||'',day:(val('data')??old?.day)||''};
-   if(kind==='health')data={...data,day:(val('data')??old?.day)||'',professional:(val('profissional')??old?.professional)||'',type:(val('tipo')??old?.type)||'Atendimento',needs:(val('necessidade')??old?.needs)||'',referral:(val('encaminhamento')??old?.referral)||'',notes:(val('observacoes')??old?.notes)||'',status:(val('situacao')??old?.status)||'pendente',nextDay:(val('retorno')??old?.nextDay)||''};
+   if(kind==='health'){const medEval=val('avaliacao_medica','avaliacao medica','AVALIAÇÃO MEDICA');const existingSummary=medEval!==undefined?existing.find(x=>x.personId===p.id&&(x.recordKind==='summary'||x.type==='Avaliação médica anual')):undefined;const target=old||existingSummary;data={...(target||{}),id:target?.id||data.id,personId:p.id,legacyFields:{...(target?.legacyFields||{}),...raw},day:(val('data')??target?.day)||'',professional:(val('profissional')??target?.professional)||'',type:(val('tipo')??target?.type)||(medEval!==undefined?'Avaliação médica anual':'Atendimento'),needs:(val('necessidade')??target?.needs)||'',referral:(val('encaminhamento')??target?.referral)||'',notes:(val('observacoes')??target?.notes)||'',status:medEval!==undefined?normalizeHealthStatus(medEval):(val('situacao')?normalizeHealthStatus(val('situacao')):(target?.status||'pendente')),sourceMedicalValue:medEval!==undefined?str(medEval,100):target?.sourceMedicalValue,recordKind:medEval!==undefined?'summary':target?.recordKind,nextDay:(val('retorno')??target?.nextDay)||''};}
   }
   plan.push({line:i+2,data,operation:existing.some(x=>x.id===data.id)?'atualizar':'criar',label:p?.name||data.name||code,code});
  }catch(e:any){errors.push({line:i+2,message:e.message})}});
