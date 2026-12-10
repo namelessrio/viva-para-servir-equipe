@@ -144,3 +144,40 @@ test('VPS letter codes auto-increment per participant and type and parse cleanly
   assert.equal(vps.resolveHealthStage({ status: 'pendente', nextDay: '2026-12-20' }, '2026-12-10'), 'pendente');
   assert.equal(vps.resolveHealthStage({ status: 'realizado', nextDay: '2026-12-01' }, '2026-12-10'), 'realizado');
 });
+
+test('styled xlsx generator embeds minimalist styles.xml, frozen headers, and health/letters semantic colors', async () => {
+  const sp = await loadTs('app/spreadsheets.ts');
+  const healthBlob = sp.xlsx(
+    [
+      { 'Código BR': 'BR066500001', Participante: 'Gabriel', Situação: 'Realizado' },
+      { 'Código BR': 'BR066500004', Participante: 'Thomas', Situação: 'Pendente' },
+      { 'Código BR': 'BR066500005', Participante: 'Maria', Situação: 'Atrasado' },
+    ],
+    'Saúde BR',
+    { statusTheme: 'health' }
+  );
+  const healthText = await healthBlob.text();
+  assert.ok(healthText.includes('xl/styles.xml'));
+  assert.ok(healthText.includes('FF6743A2')); // VPS purple header
+  assert.ok(healthText.includes('ySplit="1"')); // frozen header row
+  assert.ok(healthText.includes('autoFilter'));
+  assert.ok(healthText.includes('s="4" t="inlineStr"><is><t xml:space="preserve">Realizado</t>')); // blue
+  assert.ok(healthText.includes('s="5" t="inlineStr"><is><t xml:space="preserve">Pendente</t>'));  // orange
+  assert.ok(healthText.includes('s="6" t="inlineStr"><is><t xml:space="preserve">Atrasado</t>'));  // red
+
+  const lettersBlob = sp.xlsx(
+    [
+      { Carta: 'C010', Situação: 'Pendente' },
+      { Carta: 'C011', Situação: 'Entrega a conferir' },
+      { Carta: 'C012', Situação: 'Conferida' },
+      { Carta: 'C013', Situação: 'Enviada à Compassion' },
+    ],
+    'Cartas',
+    { statusTheme: 'letters' }
+  );
+  const lettersText = await lettersBlob.text();
+  assert.ok(lettersText.includes('s="6" t="inlineStr"><is><t xml:space="preserve">Pendente</t>'));           // red
+  assert.ok(lettersText.includes('s="5" t="inlineStr"><is><t xml:space="preserve">Entrega a conferir</t>')); // orange
+  assert.ok(lettersText.includes('s="7" t="inlineStr"><is><t xml:space="preserve">Conferida</t>'));          // yellow
+  assert.ok(lettersText.includes('s="4" t="inlineStr"><is><t xml:space="preserve">Enviada à Compassion</t>')); // blue
+});
