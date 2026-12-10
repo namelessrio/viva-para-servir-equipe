@@ -38,15 +38,33 @@ export function buildChristmasWhatsAppMessage(params: {
   senderName: string;
   hasPending: boolean;
   sex?: string;
+  skipSignatureNotice?: boolean;
+  className?: string;
+  classSchedule?: string;
   noProject?: Array<{ day?: string; groupId?: string }>;
   now?: Date;
 }): string {
   const guardian = firstName(params.guardianName);
   const participant = String(params.participantName || 'a criança').trim();
+  const participantFirst = firstName(participant);
   const senderFirst = firstName(params.senderName || 'Equipe');
   const isFemale = String(params.sex || '').trim().toLowerCase().startsWith('f');
   const pronoun = isFemale ? 'ela' : 'ele';
+  const article = isFemale ? 'a' : 'o';
   const possessive = isFemale ? 'dela' : 'dele';
+
+  if (params.skipSignatureNotice) {
+    const classInfo = [params.className, params.classSchedule].filter(Boolean).join(' — ');
+    return (
+      `Olá, ${guardian}!\n` +
+      `Aqui é ${senderFirst}, do *Projeto Viva para Servir*.\n\n` +
+      `Estou entrando em contato para avisar que *${participant}* vai receber o *Presente de Natal*! 🎁\n\n` +
+      `Está tudo certo com o cadastro ${possessive}. Pedimos que traga ${article} *${participantFirst}* no dia e horário de atendimento da turma ${possessive}` +
+      (classInfo ? ` (*${classInfo}*)` : '') +
+      ` para receber o presente.`
+    );
+  }
+
   const shiftsBlock = formatAttendanceShiftsBlock(getNextAttendanceShifts(params.now || new Date(), params.noProject || []));
 
   if (params.hasPending) {
@@ -122,14 +140,19 @@ export default function GiftPanel({
 
   const person = (id: string): Row => peopleById.get(id) || { id, name: 'Cadastro arquivado', status: 'inativo' };
 
-  function resolveTeacherForPerson(p: Row): { classLabel: string; teacherName: string } {
+  function resolveTeacherForPerson(p: Row): { classLabel: string; teacherName: string; regularClassName: string; regularSchedule: string } {
     const personClasses = (p.classIds || []).map((cid: string) => classesById.get(cid)).filter(Boolean) as Row[];
     const regular = personClasses.find((c) => c.type === 'regular' || c.type === 'lar') || personClasses[0];
     const classLabel = personClasses.map((c) => c.name).join(', ') || 'Sem turma';
     const teacherName = isTeacher
       ? state.actor?.name || 'Equipe'
       : regular?.teacher || state.actor?.name || 'Equipe';
-    return { classLabel, teacherName };
+    return {
+      classLabel,
+      teacherName,
+      regularClassName: regular?.name || '',
+      regularSchedule: regular?.schedule || '',
+    };
   }
 
   const activeGifts = useMemo(
@@ -162,16 +185,20 @@ export default function GiftPanel({
     });
   }, [activeGifts, effectiveScope, query, pendingFilter, classFilter, state.participantPendingSummary]);
 
-  function openWhatsAppDirect(p: Row) {
+  function openWhatsAppDirect(p: Row, g?: Row) {
     const pend = state.participantPendingSummary?.[p.id] || { hasPending: false };
-    const { teacherName } = resolveTeacherForPerson(p);
+    const { teacherName, regularClassName, regularSchedule } = resolveTeacherForPerson(p);
     const guardian = p.guardian || p.mother || p.father || 'responsável';
+    const skipSig = Boolean(g?.skipSignatureNotice || p.codeVps === 'VPS0665037');
     const text = buildChristmasWhatsAppMessage({
       guardianName: guardian,
       participantName: p.name,
       senderName: teacherName,
       hasPending: !!pend.hasPending,
       sex: p.sex,
+      skipSignatureNotice: skipSig,
+      className: regularClassName,
+      classSchedule: regularSchedule,
       noProject: state.noProject || [],
     });
     const phoneDigits = firstWhatsAppDigits(p.phone || '');
@@ -182,16 +209,20 @@ export default function GiftPanel({
     }
   }
 
-  function openMessagePreview(p: Row) {
+  function openMessagePreview(p: Row, g?: Row) {
     const pend = state.participantPendingSummary?.[p.id] || { hasPending: false };
-    const { teacherName } = resolveTeacherForPerson(p);
+    const { teacherName, regularClassName, regularSchedule } = resolveTeacherForPerson(p);
     const guardian = p.guardian || p.mother || p.father || 'responsável';
+    const skipSig = Boolean(g?.skipSignatureNotice || p.codeVps === 'VPS0665037');
     const text = buildChristmasWhatsAppMessage({
       guardianName: guardian,
       participantName: p.name,
       senderName: teacherName,
       hasPending: !!pend.hasPending,
       sex: p.sex,
+      skipSignatureNotice: skipSig,
+      className: regularClassName,
+      classSchedule: regularSchedule,
       noProject: state.noProject || [],
     });
     const phoneDigits = firstWhatsAppDigits(p.phone || '');
@@ -394,12 +425,12 @@ export default function GiftPanel({
                       <button
                         type="button"
                         className="button primary"
-                        onClick={() => openWhatsAppDirect(p)}
+                        onClick={() => openWhatsAppDirect(p, g)}
                         title={phoneDigits ? `Abrir WhatsApp (${p.phone})` : 'Sem telefone cadastrado — abrir prévia para copiar'}
                       >
                         <MessageCircle size={15} /> {phoneDigits ? 'WhatsApp' : 'Ver mensagem'}
                       </button>
-                      <button type="button" className="button" onClick={() => openMessagePreview(p)}>
+                      <button type="button" className="button" onClick={() => openMessagePreview(p, g)}>
                         Prévia / copiar
                       </button>
                       {canSave && (

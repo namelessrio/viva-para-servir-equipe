@@ -214,6 +214,15 @@ function parseImport(kind:string,input:any[],people:any[],existing:any[]){
  }catch(e:any){errors.push({line:i+2,message:e.message})}});
  return {plan,errors};
 }
+function isSameOrigin(req:Request,url:URL){
+ const origin=req.headers.get('origin');
+ if(!origin)return true;
+ if(origin===url.origin)return true;
+ const fwdHost=req.headers.get('x-forwarded-host')||req.headers.get('host');
+ const fwdProto=req.headers.get('x-forwarded-proto')||url.protocol.replace(':','');
+ if(fwdHost&&origin===`${fwdProto}://${fwdHost}`)return true;
+ return false;
+}
 export async function handle(req:Request){try{
  if(!env.DB)return json({error:'Banco de teste ainda em preparação.'},503);
  const u=await actor(req),url=new URL(req.url);
@@ -229,7 +238,7 @@ export async function handle(req:Request){try{
   return json(await state(u));
  }
  if(req.method!=='POST')return json({error:'Método não permitido.'},405);
- if(req.headers.get('origin')&&req.headers.get('origin')!==url.origin)fail('Origem não autorizada.',403);
+ if(!isSameOrigin(req,url))fail('Origem não autorizada.',403);
  const raw=await req.text();if(raw.length>1500000)fail('Envie um arquivo menor.',413);let b:any;try{b=JSON.parse(raw)}catch{fail('Solicitação inválida.')}
  if((await db().prepare("SELECT value FROM vps2_settings WHERE id='migration_manifest'").first())&&!(await db().prepare("SELECT value FROM vps2_settings WHERE id='migration_complete'").first()))fail('Cópia dos dados em andamento. Aguarde a conclusão para alterar registros.',409);
  if(b.action==='calendarPlan'){
@@ -457,7 +466,7 @@ export async function handle(req:Request){try{
 export async function files(req:Request){try{
  const u=await actor(req);if(!env.BUCKET)fail('Armazenamento indisponível.',503);const url=new URL(req.url);
  if(req.method==='GET'){const photo=url.searchParams.get('photo');if(photo){const p=await get('people',photo);await accessible(u,'people',p);const meta:any=await db().prepare("SELECT * FROM vps2_files WHERE kind='people' AND record_id=? ORDER BY created DESC LIMIT 1").bind(photo).first();if(!meta)fail('Foto não encontrada.',404);const obj=await env.BUCKET!.get(meta.storage_key);if(!obj)fail('Foto não encontrada.',404);return new Response(obj!.body,{headers:{'Content-Type':meta.mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})}const file:any=await db().prepare('SELECT * FROM vps2_files WHERE id=?').bind(url.searchParams.get('id')||'').first();if(!file)fail('Arquivo não encontrado.',404);await accessible(u,file.kind,await get(file.kind,file.record_id));const obj=await env.BUCKET!.get(file.storage_key);if(!obj)fail('Arquivo não encontrado.',404);const inline=url.searchParams.get('inline')==='1'&&file.mime==='application/pdf';return new Response(obj!.body,{headers:{'Content-Type':file.mime,'Content-Disposition':`${inline?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})}
- if(req.method!=='POST')fail('Método não permitido.',405);if(req.headers.get('origin')!==url.origin)fail('Origem não autorizada.',403);const form=await req.formData(),kind=String(form.get('kind')),recordId=String(form.get('recordId'));
+ if(req.method!=='POST')fail('Método não permitido.',405);if(!isSameOrigin(req,url))fail('Origem não autorizada.',403);const form=await req.formData(),kind=String(form.get('kind')),recordId=String(form.get('recordId'));
  if(kind==='people'){
   const p=await get('people',recordId);
   await accessible(u,'people',p);

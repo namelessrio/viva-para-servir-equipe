@@ -148,9 +148,10 @@ export default function ClassWorkspace({
             const cleanTel = String(p.phone || '').split(/[\/;,|]/)[0].replace(/[^+0-9]/g, '');
             return (
               <article key={p.id} className="class-member-card">
-                <button type="button" className="person-cell class-member-main" onClick={() => openPerson(p)}>
-                  <ParticipantAvatar person={p} profile={profile} />
-                  <span>
+                <div className="person-cell-row class-member-main">
+                  <ParticipantAvatar person={p} profile={profile} allowUpload onClickAvatar={() => openPerson(p)} />
+                  <button type="button" className="person-cell class-member-main" onClick={() => openPerson(p)}>
+                    <span>
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
                       <strong>{p.name}</strong>
                       {(p.programs || []).map((pr: string) => (
@@ -168,6 +169,7 @@ export default function ClassWorkspace({
                     </small>
                   </span>
                 </button>
+                </div>
                 <div className="class-member-actions">
                   {cleanTel && (
                     <a className="button" href={`tel:${cleanTel}`} title={`Ligar para ${p.phone}`}>

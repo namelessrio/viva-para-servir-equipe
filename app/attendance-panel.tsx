@@ -408,13 +408,15 @@ export default function AttendancePanel({
                     {larRows.map(({ p, v1, v2, done, pct }) => (
                       <tr key={p.id}>
                         <td>
-                          <button type="button" className="person-cell att-person-btn" onClick={() => onOpenPerson(p)}>
-                            <ParticipantAvatar person={p} profile={profile} />
-                            <span>
-                              <strong>{p.name}</strong>
-                              <small>{personCode(p)}</small>
-                            </span>
-                          </button>
+                          <div className="person-cell-row">
+                            <ParticipantAvatar person={p} profile={profile} allowUpload onClickAvatar={() => onOpenPerson(p)} />
+                            <button type="button" className="person-cell att-person-btn" onClick={() => onOpenPerson(p)}>
+                              <span>
+                                <strong>{p.name}</strong>
+                                <small>{personCode(p)}</small>
+                              </span>
+                            </button>
+                          </div>
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <input
@@ -590,13 +592,15 @@ export default function AttendancePanel({
                       return (
                         <tr key={p.id}>
                           <td>
-                            <button type="button" className="person-cell att-person-btn" onClick={() => onOpenPerson(p)}>
-                              <ParticipantAvatar person={p} profile={profile} />
-                              <span>
-                                <strong>{p.name}</strong>
-                                <small>{personCode(p)}</small>
-                              </span>
-                            </button>
+                            <div className="person-cell-row">
+                              <ParticipantAvatar person={p} profile={profile} allowUpload onClickAvatar={() => onOpenPerson(p)} />
+                              <button type="button" className="person-cell att-person-btn" onClick={() => onOpenPerson(p)}>
+                                <span>
+                                  <strong>{p.name}</strong>
+                                  <small>{personCode(p)}</small>
+                                </span>
+                              </button>
+                            </div>
                             {savingMarks[key] && (
                               <span className="save-status" role="status">
                                 {isSaving ? 'Salvando…' : savingMarks[key] === 'saved' ? 'Salvo' : 'Não salvo'}

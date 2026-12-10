@@ -7,12 +7,14 @@ export default function ParticipantAvatar({
   person,
   profile,
   large = false,
-  allowUpload = true,
+  allowUpload = false,
+  onClickAvatar,
 }: {
   person: any;
   profile: string;
   large?: boolean;
   allowUpload?: boolean;
+  onClickAvatar?: () => void;
 }) {
   const [src, setSrc] = useState('');
   const openPhotoCapture = usePhotoCapture();
@@ -27,6 +29,7 @@ export default function ParticipantAvatar({
     fetch(`/api/vps2/files?photo=${encodeURIComponent(person.id)}${v ? `&v=${v}` : ''}`, {
       headers: { 'x-vps-profile': profile },
       signal: ctrl.signal,
+      cache: 'no-store',
     })
       .then((r) => (r.ok ? r.blob() : null))
       .then((blob) => {
@@ -54,13 +57,16 @@ export default function ParticipantAvatar({
 
   return (
     <span className={'avatar-photo-wrap' + (large ? ' is-large' : '')}>
-      <span className={large ? 'large-avatar' : 'person-avatar'}>
+      <span
+        className={large ? 'large-avatar' : 'person-avatar'}
+        onClick={onClickAvatar}
+        style={onClickAvatar ? { cursor: 'pointer' } : undefined}
+      >
         {src ? <img src={src} alt={'Foto de ' + person.name} loading="lazy" /> : initials}
       </span>
       {canShowPlus && (
-        <span
-          role="button"
-          tabIndex={0}
+        <button
+          type="button"
           className="avatar-add-btn"
           title={`Adicionar ou trocar foto de ${person.name}`}
           aria-label={`Adicionar foto de ${person.name}`}
@@ -69,16 +75,9 @@ export default function ParticipantAvatar({
             e.stopPropagation();
             openPhotoCapture?.(person);
           }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              e.stopPropagation();
-              openPhotoCapture?.(person);
-            }
-          }}
         >
-          <Plus size={large ? 13 : 11} strokeWidth={3} />
-        </span>
+          <Plus size={large ? 15 : 12} strokeWidth={3} />
+        </button>
       )}
     </span>
   );
