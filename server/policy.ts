@@ -22,7 +22,7 @@ export function can(u:Actor,action:string,kind=''):boolean{
  if(kind==='points')return action==='view'||action==='save'&&!['daniel','marcio','bia'].includes(key); 
  if(u.role==='consulta'&&!['valeria','doje','jonathas'].includes(key))return action==='view'&&['people','classes','attendance','reports'].includes(kind);
  if(u.role==='professor'&&kind==='requests')return ['view','request'].includes(action);
- if(u.role==='professor')return action==='view'&&['people','classes','attendance','letters','gifts','reports','profileUpdates','rosterChecks'].includes(kind)||action==='save'&&['attendance','letters','rosterChecks'].includes(kind)||action==='export'&&kind==='attendance';
+ if(u.role==='professor')return action==='view'&&['people','classes','attendance','letters','gifts','reports','profileUpdates','rosterChecks'].includes(kind)||action==='save'&&['people','attendance','letters','rosterChecks'].includes(kind)||action==='export'&&kind==='attendance';
  if(action==='users'||action==='audit'||action==='approve'||action==='setup'||action==='restore')return false;
  if(action==='export')return kind==='attendance'?(['gestao','acompanhamento','professor'].includes(u.role)||['doje','valeria','bia','jonathas'].includes(key)):key!=='jonathas'&&['doje','valeria','martins','bia'].includes(key)&&can(u,'view',kind);
  if(kind==='gifts')return ['doje','valeria','bia'].includes(key)&&['view','save','import','export'].includes(action);

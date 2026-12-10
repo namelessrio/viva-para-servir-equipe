@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
 import { Check } from 'lucide-react';
-import { monthMeetings, teachingDays, monthlyAttendance } from '../server/monthly-attendance';
+import { monthMeetings, teachingDays } from '../server/monthly-attendance';
+import { ALL_MODALITIES, computeMonthlyFrequencyReport, type ModalityKey } from '../server/frequency-summary';
 import { download, xlsx, readSpreadsheet } from './spreadsheets';
 import { matrixRows, matrixChanges } from './monthly-matrix';
 import ParticipantAvatar from './participant-avatar';
@@ -13,6 +14,10 @@ function fmtBrDate(iso?: string) {
   if (!iso) return '—';
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
   return m ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}
+
+function fmtPct(v: number | null) {
+  return v === null ? '—' : `${String(v).replace('.', ',')}%`;
 }
 
 export default function MonthlyCalendar({
@@ -64,10 +69,11 @@ export default function MonthlyCalendar({
   const regularIds = useMemo(() => regularClasses.map((c: any) => c.id), [regularClasses]);
   const larIds = useMemo(() => larClasses.map((c: any) => c.id), [larClasses]);
 
-  // Multi-select filter: starts with ALL (A-H + Atendimento no Lar)
+  // Multi-select classes (starts with ALL: A-H + Atendimento no Lar)
   const [selectedIds, setSelectedIds] = useState<string[]>(() => allSelectableIds);
+  // Multi-select modalities (starts with ALL: BR, Atendimento no lar, VPS)
+  const [selectedModalities, setSelectedModalities] = useState<ModalityKey[]>(() => [...ALL_MODALITIES]);
 
-  // Keep selectedIds synced if profile/classes change
   useEffect(() => {
     setSelectedIds((prev) => {
       const valid = prev.filter((id) => allSelectableIds.includes(id));
@@ -97,88 +103,24 @@ export default function MonthlyCalendar({
     [regularClasses, selectedIds]
   );
 
-  const selectedLar = useMemo(
-    () => larClasses.filter((c: any) => selectedIds.includes(c.id)),
-    [larClasses, selectedIds]
+  const report = useMemo(
+    () =>
+      computeMonthlyFrequencyReport({
+        people: activePeople,
+        classes: state.classes || [],
+        attendance: state.attendance || [],
+        monthlyPlans: state.monthlyPlans || [],
+        noProject: state.noProject || [],
+        month,
+        today: state.today,
+        selectedClassIds: selectedIds,
+        selectedModalities: selectedModalities.length ? selectedModalities : ALL_MODALITIES,
+      }),
+    [activePeople, state.classes, state.attendance, state.monthlyPlans, state.noProject, month, state.today, selectedIds, selectedModalities]
   );
 
-  // Regular classes monthly attendance: keeps original denominator (valid scheduled meetings)
-  // while treating every past-or-today date as P unless explicitly marked F (no JF, no —).
-  const data = useMemo(() => {
-    const raw = monthlyAttendance(
-      activePeople,
-      state.classes,
-      state.attendance,
-      state.monthlyPlans,
-      state.noProject,
-      month,
-      state.today,
-      ''
-    );
-    return raw
-      .filter((row: any) => selectedIds.includes(row.groupId))
-      .map((row: any) => {
-        const days = (row.days || []).map((d: any) => {
-          if (d.day > state.today) return { ...d, status: 'previsto' };
-          return { ...d, status: d.status === 'F' ? 'F' : 'P' };
-        });
-        const present = days.filter((d: any) => d.status === 'P').length;
-        const absent = days.filter((d: any) => d.status === 'F').length;
-        const percentage = row.expected ? Math.round((present / row.expected) * 10000) / 100 : null;
-        return {
-          ...row,
-          days,
-          present,
-          absent,
-          justified: 0,
-          unmarked: 0,
-          percentage,
-        };
-      })
-      .sort(
-        (a, b) =>
-          a.className.localeCompare(b.className, 'pt-BR', { numeric: true }) ||
-          a.name.localeCompare(b.name, 'pt-BR')
-      );
-  }, [activePeople, state.classes, state.attendance, state.monthlyPlans, state.noProject, month, state.today, selectedIds]);
-
-  // Atendimento no Lar monthly rows (2 dates per child -> count as presence)
-  const larReports = useMemo(() => {
-    const att: any[] = state.attendance || [];
-    return selectedLar.map((c: any) => {
-      const members = activePeople
-        .filter((p: any) => (p.classIds || []).includes(c.id))
-        .sort((a: any, b: any) => a.name.localeCompare(b.name, 'pt-BR'));
-      const rows = members.map((p: any) => {
-        const v1 = att.find(
-          (a) => a.personId === p.id && a.classId === c.id && String(a.day || '').startsWith(month) && Number(a.slot || 1) === 1
-        );
-        const v2 = att.find(
-          (a) => a.personId === p.id && a.classId === c.id && String(a.day || '').startsWith(month) && Number(a.slot || 1) === 2
-        );
-        const present = (v1?.day ? 1 : 0) + (v2?.day ? 1 : 0);
-        const expected = 2;
-        const percentage = Math.round((present / expected) * 10000) / 100;
-        return {
-          person: p,
-          personId: p.id,
-          groupId: c.id,
-          className: c.name,
-          name: p.name,
-          code: p.codeBr || p.codeVps || '',
-          visit1: v1?.day || '',
-          visit2: v2?.day || '',
-          present,
-          expected,
-          percentage,
-        };
-      });
-      const avgPct = rows.length
-        ? Math.round((rows.reduce((acc: number, r: any) => acc + r.percentage, 0) / rows.length) * 10) / 10
-        : null;
-      return { c, rows, avgPct };
-    });
-  }, [selectedLar, activePeople, state.attendance, month]);
+  const data = report.regularRows;
+  const larReports = report.larReports.filter((lr) => lr.rows.length > 0);
 
   const chosenForEdit = regularClasses.find((c: any) => c.id === editClassId) || selectedRegular[0] || null;
 
@@ -193,19 +135,32 @@ export default function MonthlyCalendar({
   }, [chosenForEdit?.id, month, state.revision]);
 
   const exceptions = state.noProject.filter((e: any) => (e.day || e.date || '').startsWith(month));
-  const calendars = selectedRegular.map((c: any) => ({
-    c,
-    days: monthMeetings(c, month, state.classes, state.monthlyPlans, state.noProject),
-  }));
+  const calendars = selectedRegular
+    .map((c: any) => ({
+      c,
+      days: monthMeetings(c, month, state.classes, state.monthlyPlans, state.noProject),
+      rows: data.filter((r: any) => r.groupId === c.id),
+    }))
+    .filter((entry: any) => entry.rows.length > 0);
 
   function toggleClassChip(cid: string) {
     setSelectedIds((prev) => (prev.includes(cid) ? prev.filter((x) => x !== cid) : [...prev, cid]));
   }
 
+  function toggleModalityChip(mod: ModalityKey) {
+    setSelectedModalities((prev) => (prev.includes(mod) ? prev.filter((x) => x !== mod) : [...prev, mod]));
+  }
+
   function exportAllSelectedExcel() {
-    const regRows = data.length ? matrixRows(data) : [];
+    const regRows = data.length
+      ? matrixRows(data).map((r: any, idx: number) => ({
+          Modalidade: data[idx]?.modality || '',
+          ...r,
+        }))
+      : [];
     const larExcelRows = larReports.flatMap(({ rows }: any) =>
       rows.map((r: any) => ({
+        Modalidade: r.modality || 'Atendimento no lar',
         Turma: r.className,
         turma_id: r.groupId,
         codigo: r.code,
@@ -214,13 +169,46 @@ export default function MonthlyCalendar({
         'Atendimento 1': r.visit1 ? fmtBrDate(r.visit1) : '',
         'Atendimento 2': r.visit2 ? fmtBrDate(r.visit2) : '',
         Presenças: r.present,
-        Faltas: r.expected - r.present,
+        Faltas: r.absent,
         'Frequência (%)': r.percentage,
       }))
     );
-    const combined = [...regRows, ...larExcelRows];
+    const combined: any[] = [...regRows, ...larExcelRows];
     if (!combined.length) return;
-    download(xlsx(combined), 'frequencia-mensal-' + month + '.xlsx');
+
+    // Append overall frequency summary row (plus per-modality rows) reflecting the exact active filter
+    combined.push({
+      Modalidade: selectedModalities.length === ALL_MODALITIES.length ? 'TODAS' : selectedModalities.join(' + '),
+      Turma: 'RESUMO GERAL DO FILTRO',
+      turma_id: '',
+      codigo: '',
+      Participante: `${report.overall.participants} participante(s)`,
+      Previstos: report.overall.expected,
+      Presenças: report.overall.present,
+      Faltas: report.overall.absent,
+      'Frequência (%)': report.overall.percentage ?? '',
+    });
+    for (const mod of selectedModalities) {
+      const agg = report.byModality[mod];
+      if (!agg.participants) continue;
+      combined.push({
+        Modalidade: mod,
+        Turma: `RESUMO · ${mod}`,
+        turma_id: '',
+        codigo: '',
+        Participante: `${agg.participants} participante(s)`,
+        Previstos: agg.expected,
+        Presenças: agg.present,
+        Faltas: agg.absent,
+        'Frequência (%)': agg.percentage ?? '',
+      });
+    }
+
+    const modSlug =
+      selectedModalities.length === ALL_MODALITIES.length
+        ? 'todas-modalidades'
+        : selectedModalities.map((m) => m.toLowerCase().replace(/\s+/g, '-')).join('_');
+    download(xlsx(combined), `frequencia-mensal-${month}-${modSlug}.xlsx`);
   }
 
   const allSelected = allSelectableIds.length > 0 && allSelectableIds.every((id: string) => selectedIds.includes(id));
@@ -228,6 +216,7 @@ export default function MonthlyCalendar({
     regularIds.length > 0 && selectedIds.length === regularIds.length && regularIds.every((id: string) => selectedIds.includes(id));
   const onlyLarSelected =
     larIds.length > 0 && selectedIds.length === larIds.length && larIds.every((id: string) => selectedIds.includes(id));
+  const allModsSelected = ALL_MODALITIES.every((m) => selectedModalities.includes(m));
 
   return (
     <section className="card monthly-calendar">
@@ -235,7 +224,7 @@ export default function MonthlyCalendar({
         <div>
           <h2>Calendário e frequência mensal</h2>
           <p>
-            Dois encontros por semana nas turmas regulares (todos os dias realizados iniciam como <strong>P</strong> · toque para <strong>P ↔ F</strong>) e duas datas de visita no <strong>Atendimento no lar</strong>.
+            Cada dia previsto de atividade vale seu percentual no mês (ex.: 4 presenças de 8 previstas = 50%). Filtre por quantas turmas e modalidades quiser.
           </p>
         </div>
         {canEdit && (
@@ -243,6 +232,38 @@ export default function MonthlyCalendar({
             {edit ? 'Fechar ajustes' : 'Ajustar calendário / dias sem atividade'}
           </button>
         )}
+      </div>
+
+      {/* Live Overall & Per-Modality Frequency Summary Banner */}
+      <div className="freq-summary-banner">
+        <div className="freq-overall-box">
+          <small>FREQUÊNCIA GERAL DO FILTRO ({month.split('-').reverse().join('/')})</small>
+          <strong>{fmtPct(report.overall.percentage)}</strong>
+          <span>
+            {report.overall.present} de {report.overall.expected} presenças previstas · {report.overall.participants} participante(s)
+          </span>
+        </div>
+        <div className="freq-mod-pills">
+          {ALL_MODALITIES.map((mod) => {
+            const agg = report.byModality[mod];
+            const isSelected = selectedModalities.includes(mod);
+            return (
+              <button
+                key={mod}
+                type="button"
+                className={'freq-mod-pill' + (isSelected ? ' active' : '')}
+                onClick={() => toggleModalityChip(mod)}
+                title={`Clique para ${isSelected ? 'ocultar' : 'incluir'} ${mod}`}
+              >
+                <small>{mod}</small>
+                <strong>{fmtPct(agg.percentage)}</strong>
+                <span>
+                  {agg.present}/{agg.expected} · {agg.participants} part.
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <div className="filters">
@@ -257,11 +278,11 @@ export default function MonthlyCalendar({
         </label>
         {state.permissions.attendance?.export && (
           <button
-            className="button"
-            disabled={!data.length && !larReports.some((r: any) => r.rows.length)}
+            className="button primary"
+            disabled={!data.length && !larReports.length}
             onClick={exportAllSelectedExcel}
           >
-            Baixar relatório mensal · Excel
+            Baixar relatório mensal · Excel ({fmtPct(report.overall.percentage)})
           </button>
         )}
         {state.permissions.attendance?.import && (
@@ -287,10 +308,45 @@ export default function MonthlyCalendar({
         )}
       </div>
 
+      {/* Multi-select Modalities filter */}
+      <div className="class-multi-picker" style={{ marginBottom: 10 }}>
+        <div className="class-multi-presets">
+          <small className="muted" style={{ fontWeight: 600 }}>
+            Modalidades ({selectedModalities.length} selecionada(s)):
+          </small>
+          <button
+            type="button"
+            className={'chip-preset' + (allModsSelected ? ' active' : '')}
+            onClick={() => setSelectedModalities([...ALL_MODALITIES])}
+          >
+            Todas as modalidades
+          </button>
+          {ALL_MODALITIES.map((mod) => {
+            const active = selectedModalities.includes(mod);
+            const agg = report.byModality[mod];
+            return (
+              <button
+                key={mod}
+                type="button"
+                className={'class-chip' + (active ? ' active' : '')}
+                onClick={() => toggleModalityChip(mod)}
+              >
+                <span>
+                  {mod} ({fmtPct(agg.percentage)})
+                </span>
+                {active && <Check size={13} />}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
       {/* Multi-select class filter (A-H + Atendimento no Lar Dani & Marilene) */}
       <div className="class-multi-picker">
         <div className="class-multi-presets">
-          <small className="muted" style={{ fontWeight: 600 }}>Turmas no relatório ({selectedIds.length} selecionada(s)):</small>
+          <small className="muted" style={{ fontWeight: 600 }}>
+            Turmas no relatório ({selectedIds.length} selecionada(s)):
+          </small>
           <button
             type="button"
             className={'chip-preset' + (allSelected ? ' active' : '')}
@@ -462,24 +518,22 @@ export default function MonthlyCalendar({
         <strong>P</strong> = presença · <strong>F</strong> = falta. Toque em qualquer data realizada para alternar <strong>P ↔ F</strong>. No <strong>Atendimento no lar</strong>, cada data preenchida conta como presença no mês (2 atendimentos previstos).
       </p>
 
-      {selectedIds.length === 0 && (
-        <p className="empty">Selecione uma ou mais turmas acima para exibir a frequência mensal.</p>
-      )}
+      {selectedIds.length === 0 || selectedModalities.length === 0 || (!calendars.length && !larReports.length) ? (
+        <p className="empty">Nenhum participante encontrado para as turmas e modalidades selecionadas.</p>
+      ) : null}
 
       {/* Regular classes (A-H) */}
-      {calendars.map(({ c, days }: any) => {
+      {calendars.map(({ c, days, rows: classRows }: any) => {
         const dates = days.filter((day: any) => !day.cancelled);
-        const classRows = data.filter((r) => r.groupId === c.id);
-        const avgPct = classRows.length
-          ? Math.round((classRows.reduce((acc, r) => acc + (r.percentage || 0), 0) / classRows.length) * 10) / 10
-          : null;
+        const classPresent = classRows.reduce((a: number, r: any) => a + r.present, 0);
+        const classExpected = classRows.reduce((a: number, r: any) => a + r.expected, 0);
+        const classPct = classExpected ? Math.round((classPresent / classExpected) * 1000) / 10 : null;
         const elapsedCount = dates.filter((d: any) => d.day <= state.today).length;
 
         return (
           <section key={c.id} className="monthly-group">
             <h3>
-              {c.name} · {dates.length} encontros previstos · {elapsedCount} realizado(s)
-              {avgPct !== null ? ` · Média da turma: ${avgPct}%` : ''}
+              {c.name} · {dates.length} encontros previstos · {elapsedCount} realizado(s) · Frequência da turma: {fmtPct(classPct)}
             </h3>
             <div className="table-wrap">
               <table>
@@ -500,8 +554,8 @@ export default function MonthlyCalendar({
                   </tr>
                 </thead>
                 <tbody>
-                  {classRows.map((row) => {
-                    const personObj = activePeople.find((p: any) => p.id === row.personId) || { id: row.personId, name: row.name };
+                  {classRows.map((row: any) => {
+                    const personObj = row.person || { id: row.personId, name: row.name };
                     return (
                       <tr key={row.personId}>
                         <th scope="row">
@@ -514,7 +568,9 @@ export default function MonthlyCalendar({
                             <ParticipantAvatar person={personObj} profile={profile} />
                             <span>
                               <strong>{row.name}</strong>
-                              <small>{row.code}</small>
+                              <small>
+                                {row.code} · {row.modality}
+                              </small>
                             </span>
                           </button>
                         </th>
@@ -550,7 +606,7 @@ export default function MonthlyCalendar({
                         </td>
                         <td>{row.absent}</td>
                         <td>
-                          <strong>{row.percentage === null ? '—' : row.percentage + '%'}</strong>
+                          <strong>{fmtPct(row.percentage)}</strong>
                         </td>
                       </tr>
                     );
@@ -562,12 +618,11 @@ export default function MonthlyCalendar({
         );
       })}
 
-      {/* Atendimento no Lar classes (Dani & Marilene) — 2 monthly visit dates counting as presence */}
+      {/* Atendimento no Lar classes (Dani & Marilene) */}
       {larReports.map(({ c, rows, avgPct }: any) => (
         <section key={c.id} className="monthly-group">
           <h3>
-            {c.name} · {c.teacher || 'Atendimento no lar'} · 2 atendimentos previstos no mês
-            {avgPct !== null ? ` · Média da turma: ${avgPct}%` : ''}
+            {c.name} · {c.teacher || 'Atendimento no lar'} · 2 atendimentos previstos no mês · Frequência da turma: {fmtPct(avgPct)}
           </h3>
           <div className="table-wrap">
             <table>
@@ -593,7 +648,9 @@ export default function MonthlyCalendar({
                         <ParticipantAvatar person={r.person} profile={profile} />
                         <span>
                           <strong>{r.name}</strong>
-                          <small>{r.code}</small>
+                          <small>
+                            {r.code} · {r.modality}
+                          </small>
                         </span>
                       </button>
                     </th>
@@ -637,7 +694,7 @@ export default function MonthlyCalendar({
                       {r.present}/{r.expected}
                     </td>
                     <td>
-                      <strong>{r.percentage}%</strong>
+                      <strong>{fmtPct(r.percentage)}</strong>
                     </td>
                   </tr>
                 ))}

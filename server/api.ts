@@ -43,6 +43,11 @@ function required(v:any,name:string,max=500){const s=str(v,max);if(!s)fail('Info
 async function validate(u:Actor,kind:string,value:any,previous:any){
  const b={...previous,...value,id:previous?.id||value.id||id()};if(!can(u,'save',kind))fail('Você não pode alterar este módulo.',403);
  if(kind==='people'){
+  if(u.role==='professor'){
+   if(!previous)fail('A criação de novos cadastros cabe à equipe da secretaria.',403);
+   const allowedPatch={name:value.name??previous.name,guardian:value.guardian??previous.guardian,mother:value.mother??previous.mother,father:value.father??previous.father,phone:value.phone??previous.phone,birth:value.birth??previous.birth,sex:value.sex??previous.sex};
+   Object.assign(b,{...previous,...allowedPatch,id:previous.id,version:value.version??previous.version});
+  }
   b.name=required(b.name,'o nome',150);b.codeBr=str(b.codeBr,30);b.codeVps=str(b.codeVps,30);
   if(previous?.codeLocked&&previous?.codeBr&&b.codeBr!==previous.codeBr)fail('O código BR já foi ativado e não pode mais ser alterado.');
   if(b.codeBr&&!/^BR0665\d+$/.test(b.codeBr)||b.codeVps&&!/^VPS0665\d+$/.test(b.codeVps))fail('Use códigos BR0665 ou VPS0665 com números, sem espaços.');
@@ -258,7 +263,7 @@ export async function handle(req:Request){try{
   return json({ok:true,updated,created,preserved:previous.filter(c=>!scheduledClasses.some(p=>p.id===c.id)).length});
  }
  if(b.action==='save'){
-  const kind=str(b.kind,30);if(!['people','classes','letters','gifts','health','sponsors'].includes(kind))fail('Recurso inválido.');const old=b.data?.id?await get(kind,b.data.id):null;if(old?.archived)fail('Registro arquivado. Restaure antes de editar.',409);if(old)await accessible(u,kind,old);const value=await validate(u,kind,b.data||{},old);return json({ok:true,record:await write(u,kind,value,old)});
+  const kind=str(b.kind,30);if(!['people','classes','letters','gifts','health','sponsors'].includes(kind))fail('Recurso inválido.');const old=b.data?.id?await get(kind,b.data.id):null;if(old?.archived)fail('Registro arquivado. Restaure antes de editar.',409);if(old)await accessible(u,kind,old);const value=await validate(u,kind,b.data||{},old);const saved=await write(u,kind,value,old);return json({ok:true,record:kind==='people'?personView(u,saved):saved});
  }
  if(b.action==='attendance'){
   if(!Array.isArray(b.entries)||b.entries.length>500||!b.entries.length)fail('Selecione as marcações da turma.');if(!can(u,'save','attendance'))fail('Chamada não autorizada.',403);
@@ -442,8 +447,33 @@ export async function handle(req:Request){try{
 
 export async function files(req:Request){try{
  const u=await actor(req);if(!env.BUCKET)fail('Armazenamento indisponível.',503);const url=new URL(req.url);
- if(req.method==='GET'){const photo=url.searchParams.get('photo');if(photo){const p=await get('people',photo);await accessible(u,'people',p);const meta:any=await db().prepare("SELECT * FROM vps2_files WHERE kind='people' AND record_id=? LIMIT 1").bind(photo).first();if(!meta)fail('Foto não encontrada.',404);const obj=await env.BUCKET!.get(meta.storage_key);if(!obj)fail('Foto não encontrada.',404);return new Response(obj!.body,{headers:{'Content-Type':meta.mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})}const file:any=await db().prepare('SELECT * FROM vps2_files WHERE id=?').bind(url.searchParams.get('id')||'').first();if(!file)fail('Arquivo não encontrado.',404);await accessible(u,file.kind,await get(file.kind,file.record_id));const obj=await env.BUCKET!.get(file.storage_key);if(!obj)fail('Arquivo não encontrado.',404);const inline=url.searchParams.get('inline')==='1'&&file.mime==='application/pdf';return new Response(obj!.body,{headers:{'Content-Type':file.mime,'Content-Disposition':`${inline?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})}
- if(req.method!=='POST')fail('Método não permitido.',405);if(req.headers.get('origin')!==url.origin)fail('Origem não autorizada.',403);const form=await req.formData(),kind=String(form.get('kind')),recordId=String(form.get('recordId'));if(!['letters','health'].includes(kind)||!can(u,'save',kind))fail('Envio não autorizado.',403);await accessible(u,kind,await get(kind,recordId));const file=form.get('file');if(!(file instanceof File)||file.size<1||file.size>10*1024*1024)fail('Envie PDF, JPEG ou PNG com até 10 MB.');const upload=file as File;const bytes=new Uint8Array(await upload.arrayBuffer());let mime='';if(String.fromCharCode(...bytes.slice(0,5))==='%PDF-')mime='application/pdf';else if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255)mime='image/jpeg';else if(bytes.slice(0,8).join(',')==='137,80,78,71,13,10,26,10')mime='image/png';else fail('O conteúdo do arquivo não é PDF, JPEG ou PNG.');
+ if(req.method==='GET'){const photo=url.searchParams.get('photo');if(photo){const p=await get('people',photo);await accessible(u,'people',p);const meta:any=await db().prepare("SELECT * FROM vps2_files WHERE kind='people' AND record_id=? ORDER BY created DESC LIMIT 1").bind(photo).first();if(!meta)fail('Foto não encontrada.',404);const obj=await env.BUCKET!.get(meta.storage_key);if(!obj)fail('Foto não encontrada.',404);return new Response(obj!.body,{headers:{'Content-Type':meta.mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})}const file:any=await db().prepare('SELECT * FROM vps2_files WHERE id=?').bind(url.searchParams.get('id')||'').first();if(!file)fail('Arquivo não encontrado.',404);await accessible(u,file.kind,await get(file.kind,file.record_id));const obj=await env.BUCKET!.get(file.storage_key);if(!obj)fail('Arquivo não encontrado.',404);const inline=url.searchParams.get('inline')==='1'&&file.mime==='application/pdf';return new Response(obj!.body,{headers:{'Content-Type':file.mime,'Content-Disposition':`${inline?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})}
+ if(req.method!=='POST')fail('Método não permitido.',405);if(req.headers.get('origin')!==url.origin)fail('Origem não autorizada.',403);const form=await req.formData(),kind=String(form.get('kind')),recordId=String(form.get('recordId'));
+ if(kind==='people'){
+  const p=await get('people',recordId);
+  await accessible(u,'people',p);
+  const file=form.get('file');if(!(file instanceof File)||file.size<1||file.size>10*1024*1024)fail('Envie uma foto JPEG, PNG ou WebP com até 10 MB.');
+  const upload=file as File;const bytes=new Uint8Array(await upload.arrayBuffer());
+  let mime='',ext='jpg';
+  if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255){mime='image/jpeg';ext='jpg';}
+  else if(bytes.slice(0,8).join(',')==='137,80,78,71,13,10,26,10'){mime='image/png';ext='png';}
+  else if(String.fromCharCode(...bytes.slice(0,4))==='RIFF'&&String.fromCharCode(...bytes.slice(8,12))==='WEBP'){mime='image/webp';ext='webp';}
+  else fail('O arquivo enviado não é uma imagem JPEG, PNG ou WebP válida.');
+  const fileId=id(),at=stamp(),key=`vps2/people/${recordId}/photo-${fileId}.${ext}`,name=`${recordId}.${ext}`;
+  await env.BUCKET!.put(key,bytes,{httpMetadata:{contentType:mime}});
+  try{
+   const updatedPerson={...p,hasPhoto:true,photoUpdatedAt:at};
+   delete updatedPerson.version;delete updatedPerson.archived;
+   await db().batch([
+    db().prepare("DELETE FROM vps2_files WHERE kind='people' AND record_id=?").bind(recordId),
+    db().prepare('INSERT INTO vps2_files(id,kind,record_id,name,mime,size,storage_key,actor,created) VALUES(?,?,?,?,?,?,?,?,?)').bind(fileId,'people',recordId,name,mime,upload.size,key,u.identity,at),
+    db().prepare('UPDATE vps2_entities SET data=?,version=version+1,updated=? WHERE id=? AND archived=0').bind(JSON.stringify(updatedPerson),at,'people:'+recordId),
+    auditStatement(u,'atualizar foto do beneficiário','people',recordId,null,{fileId,name,size:upload.size})
+   ]);
+  }catch(e){await env.BUCKET!.delete(key);throw e}
+  return json({ok:true,id:fileId,photoUpdatedAt:at});
+ }
+ if(!['letters','health'].includes(kind)||!can(u,'save',kind))fail('Envio não autorizado.',403);await accessible(u,kind,await get(kind,recordId));const file=form.get('file');if(!(file instanceof File)||file.size<1||file.size>10*1024*1024)fail('Envie PDF, JPEG ou PNG com até 10 MB.');const upload=file as File;const bytes=new Uint8Array(await upload.arrayBuffer());let mime='';if(String.fromCharCode(...bytes.slice(0,5))==='%PDF-')mime='application/pdf';else if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255)mime='image/jpeg';else if(bytes.slice(0,8).join(',')==='137,80,78,71,13,10,26,10')mime='image/png';else fail('O conteúdo do arquivo não é PDF, JPEG ou PNG.');
  const fileId=id(),key='vps2/'+kind+'/'+recordId+'/'+fileId,name=str(upload.name,150).replace(/[\r\n]/g,'');await env.BUCKET!.put(key,bytes,{httpMetadata:{contentType:mime}});
  try{await db().batch([db().prepare('INSERT INTO vps2_files(id,kind,record_id,name,mime,size,storage_key,actor,created) VALUES(?,?,?,?,?,?,?,?,?)').bind(fileId,kind,recordId,name,mime,upload.size,key,u.identity,stamp()),auditStatement(u,'anexar arquivo',kind,recordId,null,{fileId,name,size:upload.size})])}catch(e){await env.BUCKET!.delete(key);throw e}return json({ok:true,id:fileId});
  }catch(e:any){return json({error:e.message},e.status||400)}}

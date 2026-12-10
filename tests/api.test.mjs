@@ -124,4 +124,19 @@ await test('larVisit records slot 1 and slot 2 dates as presence P and enforces 
  const clear=await call({action:'larVisit',personId:larPerson.id,classId:larClass.id,month,slot:1,day:''});
  assert.equal(clear.status,200);assert.equal(clear.data.cleared,true);
 });
+await test('teachers can edit contacts of own participants without losing restricted fields, and cannot edit outside students',async()=>{
+ const dirBefore=(await call()).data;
+ const own=(await call(undefined,'professor')).data.people[0];
+ const dirOwn=dirBefore.people.find(p=>p.id===own.id);
+ const outside=dirBefore.people.find(p=>!p.classIds.includes('F')&&!p.classIds.includes('ingles-ter'));
+ const ok=await call({action:'save',kind:'people',data:{...own,phone:'82998887766',guardian:'Responsável Atualizado'}},'professor');
+ assert.equal(ok.status,200);
+ assert.equal(ok.data.record.phone,'82998887766');
+ assert.equal('address' in ok.data.record,false);
+ const dirAfter=(await call()).data.people.find(p=>p.id===own.id);
+ assert.equal(dirAfter.phone,'82998887766');
+ assert.equal(dirAfter.address,dirOwn.address);
+ assert.equal(dirAfter.codeBr,dirOwn.codeBr);
+ assert.equal((await call({action:'save',kind:'people',data:{...outside,phone:'82991112222'}},'professor')).status,403);
+});
 after(()=>sql.close());
