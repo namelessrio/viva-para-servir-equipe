@@ -206,15 +206,23 @@ export default function LettersPanel({
     return teacherScoped.filter((l: Row) => letterStage(l.status) === statusFilter);
   }, [teacherScoped, statusFilter]);
 
-  function openLetterWhatsApp(l: Row, p: Row) {
-    const sender = teacher ? state.actor?.name || 'Professora' : teacherOf(p) !== 'Sem professora' ? teacherOf(p) : state.actor?.name || 'Equipe';
+  function openLetterWhatsApp(_l: Row, p: Row) {
+    const rawSender = teacher
+      ? state.actor?.name || 'Professora'
+      : teacherOf(p) !== 'Sem professora'
+        ? teacherOf(p)
+        : state.actor?.name || 'Equipe';
+    const senderFirst = String(rawSender).trim().split(/\s+/)[0] || 'Equipe';
     const guardian = String(p.guardian || p.mother || p.father || 'responsável').trim().split(/\s+/)[0];
+    const isFemale = String(p.sex || '').trim().toLowerCase().startsWith('f');
+    const pronoun = isFemale ? 'ela' : 'ele';
     const shiftsBlock = formatAttendanceShiftsBlock(getNextAttendanceShifts(new Date(), state.noProject || []));
     const msg =
       `Olá, ${guardian}!\n` +
-      `Aqui é ${sender}, do *Projeto Viva para Servir*.\n\n` +
-      `Estamos entrando em contato porque *${p.name}* possui uma carta pendente (${l.letterCode}${l.due ? ' · prazo ' + fmtDate(l.due) : ''}).\n` +
-      `Pedimos que venha ao projeto com a criança para atualizarmos essa carta em dia!` +
+      `Aqui é ${senderFirst}, do *Projeto Viva para Servir*.\n\n` +
+      `Estou entrando em contato para avisar que *${p.name}* possui uma *carta pendente* no projeto.\n` +
+      `Para que ${pronoun} receba o *Presente de Natal* no dia da entrega, a carta precisa estar atualizada.\n\n` +
+      `Pedimos que venha ao projeto com a criança para colocarmos a carta em dia e garantir a entrega do presente!` +
       shiftsBlock;
     const digits = waDigits(p.phone || '');
     if (digits) {

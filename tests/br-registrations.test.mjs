@@ -158,18 +158,19 @@ buildSync({
 const shiftsMod = await import(pathToFileURL(outShifts).href);
 try { unlinkSync(outShifts); } catch {}
 
-test('next 2 WhatsApp attendance shifts adapt to morning, afternoon, evening and holidays', () => {
-  // Tuesday 2026-12-08 20:58 BRT (23:58Z) -> Wed afternoon (14h30-16h00) + Thu morning (08h30-10h30)
+test('next 2 WhatsApp attendance shifts always offer 1 morning + 1 afternoon on regular class days', () => {
+  // Regular windows: Wed afternoon, Thu afternoon, Fri morning+afternoon, Sat morning+afternoon
+  // Tuesday 2026-12-08 20:58 BRT (23:58Z) -> Wed afternoon (14h30-16h00) + Fri morning (08h30-10h30)
   const tueNight = shiftsMod.getNextAttendanceShifts(new Date('2026-12-08T23:58:00Z'));
   assert.equal(tueNight.length, 2);
   assert.equal(tueNight[0].isoDate, '2026-12-09');
   assert.equal(tueNight[0].period, 'tarde');
   assert.equal(tueNight[0].hours, '14h30 às 16h00');
-  assert.equal(tueNight[1].isoDate, '2026-12-10');
+  assert.equal(tueNight[1].isoDate, '2026-12-11');
   assert.equal(tueNight[1].period, 'manhã');
   assert.equal(tueNight[1].hours, '08h30 às 10h30');
 
-  // Thursday 2026-12-10 09:00 BRT (12:00Z) -> Today afternoon + Tomorrow morning
+  // Thursday 2026-12-10 09:00 BRT (12:00Z) -> Today afternoon + Tomorrow (Friday) morning
   const thuMorning = shiftsMod.getNextAttendanceShifts(new Date('2026-12-10T12:00:00Z'));
   assert.equal(thuMorning[0].isoDate, '2026-12-10');
   assert.equal(thuMorning[0].period, 'tarde');
@@ -178,17 +179,26 @@ test('next 2 WhatsApp attendance shifts adapt to morning, afternoon, evening and
   assert.equal(thuMorning[1].period, 'manhã');
   assert.match(thuMorning[1].label, /^Amanhã, sexta-feira/);
 
-  // Wednesday 2026-12-09 15:00 BRT (18:00Z) -> Thu morning + Thu afternoon
+  // Thursday 2026-12-10 15:00 BRT (18:00Z) -> Friday morning + Friday afternoon
+  const thuAfternoon = shiftsMod.getNextAttendanceShifts(new Date('2026-12-10T18:00:00Z'));
+  assert.equal(thuAfternoon[0].isoDate, '2026-12-11');
+  assert.equal(thuAfternoon[0].period, 'manhã');
+  assert.equal(thuAfternoon[1].isoDate, '2026-12-11');
+  assert.equal(thuAfternoon[1].period, 'tarde');
+
+  // Wednesday 2026-12-09 15:00 BRT (18:00Z) -> Thu afternoon + Fri morning
   const wedAfternoon = shiftsMod.getNextAttendanceShifts(new Date('2026-12-09T18:00:00Z'));
   assert.equal(wedAfternoon[0].isoDate, '2026-12-10');
-  assert.equal(wedAfternoon[0].period, 'manhã');
-  assert.equal(wedAfternoon[1].isoDate, '2026-12-10');
-  assert.equal(wedAfternoon[1].period, 'tarde');
+  assert.equal(wedAfternoon[0].period, 'tarde');
+  assert.equal(wedAfternoon[1].isoDate, '2026-12-11');
+  assert.equal(wedAfternoon[1].period, 'manhã');
 
-  // Global holiday skips 2026-12-09
+  // Global holiday skips 2026-12-09 (Wed) -> Thu afternoon + Fri morning
   const withHoliday = shiftsMod.getNextAttendanceShifts(new Date('2026-12-08T23:58:00Z'), [{ day: '2026-12-09', groupId: 'all' }]);
   assert.equal(withHoliday[0].isoDate, '2026-12-10');
-  assert.equal(withHoliday[0].period, 'manhã');
+  assert.equal(withHoliday[0].period, 'tarde');
+  assert.equal(withHoliday[1].isoDate, '2026-12-11');
+  assert.equal(withHoliday[1].period, 'manhã');
 });
 
 const outDocs = join(root, `.tmp-br-docs-test-${process.pid}.mjs`);
@@ -388,4 +398,45 @@ Mês de referência: Setembro de 2026`;
   ).next;
   assert.equal(toddler.fundingType, 'Apadrinhamento');
   assert.equal(toddler.serviceType, 'Atendimento no Lar');
+});
+
+test('evaluateBrCompleteness marks registrations with PPI + final step as Completo and flags pending wizard tabs', () => {
+  const completeReg = {
+    codeBr: 'BR066500369',
+    name: 'Matteo Lohan Silva de Melo',
+    birth: '2024-05-05',
+    sex: 'Masculino',
+    street: 'Rua São José, Centro',
+    guardianName: 'Maria Cicera da Silva',
+    guardianPhone: '82981630559',
+    guardianCpf: '093.739.304-51',
+    household: [{ source: 'child', name: 'Matteo' }, { source: 'mother', name: 'Maria' }],
+    schoolName: 'Creche Casulo',
+    weight: '12',
+    termsDate: '2026-12-03',
+    ppiAnswers: { '1': 'D', '2': 'A', '3': 'B', '4': 'A', '5': 'A', '6': 'A', '7': 'C', '8': 'B', '9': 'A', '10': 'B' },
+  };
+  const rComplete = br.evaluateBrCompleteness(completeReg, '2026-12-10');
+  assert.equal(rComplete.isComplete, true);
+  assert.equal(rComplete.pendingTabs.length, 0);
+
+  const partialReg = {
+    codeBr: 'BR066500383',
+    name: 'Luana Lira',
+    birth: '2021-01-10',
+    sex: 'Feminino',
+    street: 'Não informado',
+    guardianName: 'Letícia',
+    household: [{ source: 'child', name: 'Luana' }, { source: 'mother', name: 'Letícia' }],
+    ppiAnswers: { '1': 'D' },
+  };
+  const rPartial = br.evaluateBrCompleteness(partialReg, '2026-12-10');
+  assert.equal(rPartial.isComplete, false);
+  assert.ok(rPartial.pendingTabs.includes('address'));
+  assert.ok(rPartial.pendingTabs.includes('ppi'));
+  assert.ok(rPartial.pendingTabs.includes('terms'));
+
+  // Manual override works in both directions
+  assert.equal(br.evaluateBrCompleteness({ ...partialReg, formCompleted: true }, '2026-12-10').isComplete, true);
+  assert.equal(br.evaluateBrCompleteness({ ...completeReg, formCompleted: false }, '2026-12-10').isComplete, false);
 });

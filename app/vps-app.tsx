@@ -345,18 +345,18 @@ function LoginScreen({error,onLogin}:{error:string;onLogin:()=>Promise<void>}){
    <p className="muted">{mode==='login'?'Entre com seu usuário e senha do VPS.':mode==='activate'?(activationInfo?`Olá, ${activationInfo.name}! Ative sua senha na nova versão (pode usar a mesma senha que você já usava).`:'Informe seu usuário do VPS para ativar sua senha na nova versão.'):mode==='recover'?'Informe o e-mail de recuperação cadastrado pela direção.':'Escolha sua nova senha de acesso.'}</p>
    <form onSubmit={submit} className="login-form">
     {mode==='login'&&<>
-     <label className="field wide"><span>Usuário</span><input autoComplete="username" required value={username} onChange={e=>setUsername(e.target.value)} placeholder="Seu usuário do VPS (ex.: elinalva, doje)"/></label>
-     <label className="field wide"><span>Senha</span><div className="pass-wrap"><input autoComplete="current-password" required type={showPass?'text':'password'} value={password} onChange={e=>setPassword(e.target.value)}/><button type="button" className="text-button" onClick={()=>setShowPass(v=>!v)}>{showPass?'Ocultar':'Mostrar'}</button></div></label>
+     <label className="field wide"><span>Usuário</span><input autoComplete="username" required value={username} onChange={e=>setUsername(e.target.value)} placeholder="Digite seu usuário"/></label>
+     <label className="field wide"><span>Senha</span><div className="pass-wrap"><input autoComplete="current-password" required type={showPass?'text':'password'} value={password} onChange={e=>setPassword(e.target.value)} placeholder="Digite sua senha"/><button type="button" className="text-button" onClick={()=>setShowPass(v=>!v)}>{showPass?'Ocultar':'Mostrar'}</button></div></label>
     </>}
     {mode==='activate'&&!activationInfo&&<>
-     <label className="field wide"><span>Seu usuário do VPS</span><input autoComplete="username" required value={username} onChange={e=>setUsername(e.target.value)} placeholder="Ex.: elinalva, vitoria, doje, valeria"/></label>
+     <label className="field wide"><span>Usuário</span><input autoComplete="username" required value={username} onChange={e=>setUsername(e.target.value)} placeholder="Digite seu usuário"/></label>
     </>}
     {mode==='activate'&&activationInfo&&(canSelfActivate?<>
      {activationInfo.hasBirth&&<label className="field wide"><span>Confirme sua data de nascimento</span><input type="date" value={birth} onChange={e=>setBirth(e.target.value)}/></label>}
      {activationInfo.hasCpf&&<label className="field wide"><span>{activationInfo.hasBirth?'Ou informe seu CPF (somente números)':'Confirme seu CPF (somente números)'}</span><input inputMode="numeric" value={cpf} onChange={e=>setCpf(e.target.value)} placeholder="000.000.000-00"/></label>}
      <label className="field wide"><span>Escolha sua senha (mín. 6 caracteres)</span><div className="pass-wrap"><input autoComplete="new-password" required minLength={6} type={showPass?'text':'password'} value={password} onChange={e=>setPassword(e.target.value)}/><button type="button" className="text-button" onClick={()=>setShowPass(v=>!v)}>{showPass?'Ocultar':'Mostrar'}</button></div></label>
      <label className="field wide"><span>Confirmar senha</span><input autoComplete="new-password" required minLength={6} type={showPass?'text':'password'} value={confirmPass} onChange={e=>setConfirmPass(e.target.value)}/></label>
-    </>:<p className="notice">Olá, <strong>{activationInfo.name}</strong>! Seu cadastro ainda não possui CPF nem data de nascimento registrados. Peça ao <strong>Daniel</strong> para definir sua senha inicial em <strong>Acessos e histórico</strong> (leva poucos segundos).</p>)}
+    </>:<p className="notice">Olá, <strong>{activationInfo.name}</strong>! Seu cadastro ainda não possui CPF nem data de nascimento registrados. Peça à <strong>direção</strong> para definir sua senha inicial em <strong>Acessos e histórico</strong> (leva poucos segundos).</p>)}
     {mode==='recover'&&<label className="field wide"><span>E-mail cadastrado</span><input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="nome@exemplo.com"/></label>}
     {mode==='claim'&&<>
      <label className="field wide"><span>Código de redefinição</span><input required value={resetToken} onChange={e=>setResetToken(e.target.value)}/></label>

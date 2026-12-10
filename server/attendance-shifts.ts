@@ -1,5 +1,3 @@
-import { sessions as officialSessions } from './schedule';
-
 export type AttendanceShiftOption = {
   isoDate: string;
   weekday: number;
@@ -55,42 +53,57 @@ function addDaysIso(isoDate: string, days: number): { isoDate: string; weekday: 
   return { isoDate: nextIso, weekday: d.getUTCDay(), brDate };
 }
 
-function operatingPeriodsByWeekday(sessionsList: Array<{ day: number; time: string; activity?: string }> = officialSessions) {
+/**
+ * Regular project class attendance windows for family updates:
+ * - Quarta-feira (3): Tarde (14h30 às 16h00)
+ * - Quinta-feira (4): Tarde (14h30 às 16h00)
+ * - Sexta-feira (5): Manhã (08h30 às 10h30) e Tarde (14h30 às 16h00)
+ * - Sábado (6): Manhã (08h30 às 10h30) e Tarde (14h30 às 16h00)
+ */
+const REGULAR_CLASS_WINDOWS: Record<number, { morning: boolean; afternoon: boolean }> = {
+  0: { morning: false, afternoon: false },
+  1: { morning: false, afternoon: false },
+  2: { morning: false, afternoon: false },
+  3: { morning: false, afternoon: true },
+  4: { morning: false, afternoon: true },
+  5: { morning: true, afternoon: true },
+  6: { morning: true, afternoon: true },
+};
+
+function operatingPeriodsByWeekday(sessionsList?: Array<{ day: number; time: string; activity?: string }>) {
+  if (!sessionsList) {
+    return REGULAR_CLASS_WINDOWS;
+  }
   const map: Record<number, { morning: boolean; afternoon: boolean }> = {};
   for (let d = 0; d <= 6; d++) map[d] = { morning: false, afternoon: false };
   for (const s of sessionsList) {
-    if (!s.time) continue; // Ignore Sunday EBD without fixed daytime office slot
+    if (!s.time) continue;
     const [hh, mm] = String(s.time).split(':').map(Number);
     if (!Number.isFinite(hh)) continue;
     const totalMin = hh * 60 + (Number.isFinite(mm) ? mm : 0);
-    // Morning project sessions (< 12:00)
-    if (totalMin < 12 * 60) {
-      map[s.day].morning = true;
-    }
-    // Afternoon project sessions (12:00 to 17:30; excludes 18:00 evening teen workshops)
-    if (totalMin >= 12 * 60 && totalMin < 17 * 60 + 30) {
-      map[s.day].afternoon = true;
-    }
+    if (totalMin < 12 * 60) map[s.day].morning = true;
+    if (totalMin >= 12 * 60 && totalMin < 17 * 60 + 30) map[s.day].afternoon = true;
   }
   return map;
 }
 
 /**
- * Returns the next 2 available daytime project attendance shifts based on:
- * - Official weekly schedule (Horário VPS.xlsx)
+ * Returns the next 2 available daytime project attendance shifts — ALWAYS 1 morning (08h30 às 10h30)
+ * and 1 afternoon (14h30 às 16h00), in chronological order — based on:
+ * - Regular class operating windows (Quarta tarde, Quinta tarde, Sexta manhã/tarde, Sábado manhã/tarde)
  * - Current Brasília/Canapi local date and hour
  * - Global closures in `noProject`
  *
  * Rules:
- * - If sent in the morning (< 12:00): offers today's afternoon shift (14h30 às 16h00) if the project
- *   operates in the afternoon today, plus the next shift after that.
+ * - If sent in the morning (< 12:00): offers today's afternoon shift (14h30 às 16h00) if available today,
+ *   plus the next available morning shift (08h30 às 10h30).
  * - If sent in the afternoon/evening (>= 12:00): starts from the next operating day and picks the
- *   next 2 shifts (morning 08h30 às 10h30 and/or afternoon 14h30 às 16h00).
+ *   next available morning shift and the next available afternoon shift, ordered chronologically.
  */
 export function getNextAttendanceShifts(
   now: Date = new Date(),
   noProject: Array<{ day?: string; groupId?: string }> = [],
-  sessionsList: Array<{ day: number; time: string; activity?: string }> = officialSessions
+  sessionsList?: Array<{ day: number; time: string; activity?: string }>
 ): AttendanceShiftOption[] {
   const { isoDate: todayIso, hour } = saoPauloDateTime(now);
   const periodsByDay = operatingPeriodsByWeekday(sessionsList);
@@ -101,8 +114,10 @@ export function getNextAttendanceShifts(
   );
 
   const options: AttendanceShiftOption[] = [];
+  let hasMorning = false;
+  let hasAfternoon = false;
 
-  for (let offset = 0; offset <= 14 && options.length < 2; offset++) {
+  for (let offset = 0; offset <= 21 && (!hasMorning || !hasAfternoon); offset++) {
     const { isoDate, weekday, brDate } = addDaysIso(todayIso, offset);
     if (closedAll.has(isoDate)) continue;
     const avail = periodsByDay[weekday];
@@ -116,21 +131,21 @@ export function getNextAttendanceShifts(
           : `${WEEKDAYS_TITLE[weekday]} (${brDate})`;
 
     if (offset === 0) {
-      // Sent in the morning -> offer today's afternoon shift if the project operates this afternoon
-      if (hour < 12 && avail.afternoon) {
+      // Sent in the morning -> offer today's afternoon shift if regular classes run this afternoon
+      if (hour < 12 && avail.afternoon && !hasAfternoon) {
         options.push({
           isoDate,
           weekday,
           period: 'tarde',
-          hours: '08h30 às 10h30', // overwritten below
+          hours: '14h30 às 16h00',
           label: `${dayPrefix} — Tarde, das 14h30 às 16h00`,
         });
-        options[options.length - 1].hours = '14h30 às 16h00';
+        hasAfternoon = true;
       }
       continue;
     }
 
-    if (avail.morning && options.length < 2) {
+    if (avail.morning && !hasMorning) {
       options.push({
         isoDate,
         weekday,
@@ -138,8 +153,9 @@ export function getNextAttendanceShifts(
         hours: '08h30 às 10h30',
         label: `${dayPrefix} — Manhã, das 08h30 às 10h30`,
       });
+      hasMorning = true;
     }
-    if (avail.afternoon && options.length < 2) {
+    if (avail.afternoon && !hasAfternoon) {
       options.push({
         isoDate,
         weekday,
@@ -147,6 +163,7 @@ export function getNextAttendanceShifts(
         hours: '14h30 às 16h00',
         label: `${dayPrefix} — Tarde, das 14h30 às 16h00`,
       });
+      hasAfternoon = true;
     }
   }
 

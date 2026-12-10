@@ -386,6 +386,7 @@ export const BR_DEFAULTS = {
   miscarriages: '',
   household: [] as Array<Record<string, any>>,
   ppiAnswers: {} as Record<string, string>,
+  formCompleted: null as boolean | null,
 };
 
 export function inferQ1FromHousehold(count: number): string {
@@ -1015,4 +1016,117 @@ export function determineBrPrograms(reg: Record<string, any>, today: string): st
 export function programDisplayLabel(program: string): string {
   if (program === 'Sobrevivência') return 'Atendimento no lar';
   return program;
+}
+
+export type BrCompletenessReport = {
+  isComplete: boolean;
+  autoComplete: boolean;
+  manualOverride: boolean | null;
+  pendingTabs: string[];
+  completedTabs: string[];
+  tabIssues: Record<string, string[]>;
+  ppiAnsweredCount: number;
+};
+
+const BR_CHECKED_TABS = ['id', 'address', 'family', 'household', 'school', 'health', 'ppi', 'terms'] as const;
+
+export function evaluateBrCompleteness(
+  reg: Record<string, any>,
+  today = new Date().toISOString().slice(0, 10)
+): BrCompletenessReport {
+  const derived = computeBrDerived(reg, today);
+  const tabIssues: Record<string, string[]> = {};
+  const addIssue = (tab: string, msg: string) => {
+    if (!tabIssues[tab]) tabIssues[tab] = [];
+    tabIssues[tab].push(msg);
+  };
+
+  // 1. Identificação
+  if (!derived.unborn) {
+    if (!String(reg.name || '').trim()) addIssue('id', 'Nome do beneficiário');
+    if (!String(reg.birth || '').trim()) addIssue('id', 'Data de nascimento');
+    if (!String(reg.sex || '').trim()) addIssue('id', 'Gênero');
+  }
+
+  // 2. Endereço e contato
+  const streetClean = String(reg.street || '').trim();
+  if (!streetClean || /^n[aã]o\s+informado$/i.test(streetClean)) {
+    addIssue('address', 'Endereço residencial');
+  }
+  const phoneDigits = String(reg.guardianPhone || reg.motherPhone || reg.fatherPhone || '').replace(/\D/g, '');
+  if (phoneDigits.length < 8) {
+    addIssue('address', 'Telefone de contato');
+  }
+
+  // 3. Família
+  if (!String(reg.guardianName || reg.motherName || '').trim()) {
+    addIssue('family', 'Nome da mãe ou responsável');
+  }
+  if (!String(reg.guardianCpf || reg.motherCpf || reg.guardianRg || '').trim()) {
+    addIssue('family', 'CPF ou RG do responsável');
+  }
+
+  // 4. Moradores
+  if (derived.householdCount === 0) {
+    addIssue('household', 'Lista de moradores');
+  }
+
+  // 5. Passatempos, escola e fé
+  if (
+    !derived.unborn &&
+    !String(reg.schoolName || reg.childStudies || reg.formalEducation || reg.grade || reg.notEnrolledReason || '').trim()
+  ) {
+    addIssue('school', 'Informações escolares');
+  }
+
+  // 6. Saúde e hábitos
+  if (
+    !derived.unborn &&
+    !String(
+      reg.weight || reg.height || reg.mealsPerDay || reg.vaccinesUpToDate || reg.regularTreatment || reg.medicalComments || ''
+    ).trim()
+  ) {
+    addIssue('health', 'Peso, altura ou dados de saúde');
+  }
+
+  // 7. PPI (1–10)
+  const missingPpi: string[] = [];
+  for (let i = 1; i <= 10; i++) {
+    if (!derived.ppiAnswers[String(i)]) missingPpi.push(String(i));
+  }
+  const ppiAnsweredCount = 10 - missingPpi.length;
+  if (missingPpi.length > 0) {
+    addIssue('ppi', `Pergunta(s) PPI sem resposta: ${missingPpi.join(', ')}`);
+  }
+
+  // 8. Renda, moradia e termos
+  const hasTermsOrIncome = Boolean(
+    String(reg.termsDate || '').trim() ||
+      String(reg.housingOwnership || '').trim() ||
+      String(reg.governmentBenefitAmount || '').trim() ||
+      String(reg.householdNetIncome || '').trim() ||
+      String(reg.housingPayment || '').trim() ||
+      String(reg.housingQuality || '').trim()
+  );
+  if (!hasTermsOrIncome) {
+    addIssue('terms', 'Renda, moradia ou data dos termos');
+  }
+
+  const pendingTabs = BR_CHECKED_TABS.filter((t) => (tabIssues[t]?.length || 0) > 0);
+  const completedTabs = BR_CHECKED_TABS.filter((t) => !(tabIssues[t]?.length || 0));
+
+  // Complete automatically when registration reached the final step and has all 10 PPI questions answered
+  const autoComplete = derived.ppiScore !== null && !pendingTabs.includes('terms');
+  const manualOverride = typeof reg.formCompleted === 'boolean' ? reg.formCompleted : null;
+  const isComplete = manualOverride !== null ? manualOverride : autoComplete;
+
+  return {
+    isComplete,
+    autoComplete,
+    manualOverride,
+    pendingTabs,
+    completedTabs,
+    tabIssues,
+    ppiAnsweredCount,
+  };
 }

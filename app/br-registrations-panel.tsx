@@ -1,15 +1,17 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
+  Copy,
   Download,
   FileText,
+  MessageCircle,
   Plus,
   Search,
   ShieldCheck,
   UserCheck,
   ArrowRightLeft,
-  Archive,
   X,
   Save,
   Lock,
@@ -19,6 +21,7 @@ import {
   ChevronLeft,
 } from 'lucide-react';
 import { age } from '../server/policy';
+import { formatAttendanceShiftsBlock, getNextAttendanceShifts } from '../server/attendance-shifts';
 import {
   BR_BENEFIT_OPTIONS,
   BR_BREASTFEEDING_OPTIONS,
@@ -45,19 +48,13 @@ import {
   BR_VOCATIONAL_OPTIONS,
   DEFAULT_MINIMUM_WAGE,
   PPI_QUESTIONS,
-  brToExcelRow,
   computeBrDerived,
+  evaluateBrCompleteness,
   inferPpiFromForm,
   normalizeBenefitName,
   resolveHouseholdMembers,
 } from '../server/br-registrations';
-import { download, xlsx } from './spreadsheets';
-import {
-  downloadBrBeneficiaryFormPdf,
-  downloadBrFullPacketPdf,
-  downloadBrPpiPdf,
-  downloadBrTermsPdf,
-} from './br-documents';
+import { downloadBrFullPacketPdf } from './br-documents';
 import {
   applySmartImportToForm,
   extractFromSpreadsheetFile,
@@ -160,6 +157,42 @@ function textFromList(v: unknown): string {
   return String(v ?? '');
 }
 
+function firstWhatsAppDigits(rawPhone: string): string {
+  if (!rawPhone) return '';
+  const first = String(rawPhone).split(/[\/;,|]/)[0] || '';
+  let digits = first.replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('0')) digits = digits.slice(1);
+  if (digits.length === 10 || digits.length === 11) digits = '55' + digits;
+  return digits.length >= 12 ? digits : '';
+}
+
+function buildBrRegistrationWhatsAppMessage(params: {
+  guardianName: string;
+  beneficiaryName: string;
+  unborn?: boolean;
+  senderName: string;
+  noProject?: Array<{ day?: string; groupId?: string }>;
+}): string {
+  const guardian = String(params.guardianName || 'responsável').trim().split(/\s+/)[0] || 'responsável';
+  const senderFirst = String(params.senderName || 'Equipe').trim().split(/\s+/)[0] || 'Equipe';
+  const beneficiary = String(params.beneficiaryName || '').trim();
+  const shiftsBlock = formatAttendanceShiftsBlock(getNextAttendanceShifts(new Date(), params.noProject || []));
+  const aboutLine = beneficiary
+    ? `sobre a inscrição de *${beneficiary}* no projeto.`
+    : `sobre a inscrição no projeto.`;
+  const attendLine = params.unborn
+    ? `Pedimos que compareça presencialmente ao projeto para finalizarmos o cadastro.`
+    : `Pedimos que compareça presencialmente ao projeto, *trazendo a criança*, para finalizarmos o cadastro.`;
+  return (
+    `Olá, ${guardian}!\n` +
+    `Aqui é ${senderFirst}, do *Projeto Viva para Servir*.\n\n` +
+    `Estou entrando em contato ${aboutLine}\n` +
+    `${attendLine}` +
+    shiftsBlock
+  );
+}
+
 export default function BrRegistrationsPanel({
   state,
   busy,
@@ -180,11 +213,13 @@ export default function BrRegistrationsPanel({
   const classes: Row[] = state.classes || [];
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('pré-cadastro');
+  const [completenessFilter, setCompletenessFilter] = useState<'all' | 'complete' | 'pending'>('all');
   const [showTest, setShowTest] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [formTab, setFormTab] = useState('id');
   const dialogRef = useRef<HTMLElement | null>(null);
   const [activating, setActivating] = useState<{ mode: 'br' | 'vps'; reg: Row; classIds: string[]; reason: string } | null>(null);
+  const [waFallback, setWaFallback] = useState<{ title: string; text: string; copied: boolean } | null>(null);
 
   // Single text-guide state inside modal
   const [pasteText, setPasteText] = useState('');
@@ -230,9 +265,20 @@ export default function BrRegistrationsPanel({
   }
 
   const realRows = rows.filter((r) => showTest || !r.isTest);
-  const filtered = realRows.filter((r) => {
+  const statusScoped = realRows.filter((r) => {
     const st = r.status || 'pré-cadastro';
     if (statusFilter && statusFilter !== 'all' && st !== statusFilter) return false;
+    return true;
+  });
+  const completeInScope = statusScoped.filter((r) => evaluateBrCompleteness(r, state.today).isComplete).length;
+  const pendingInScope = statusScoped.length - completeInScope;
+
+  const filtered = statusScoped.filter((r) => {
+    if (completenessFilter !== 'all') {
+      const comp = evaluateBrCompleteness(r, state.today);
+      if (completenessFilter === 'complete' && !comp.isComplete) return false;
+      if (completenessFilter === 'pending' && comp.isComplete) return false;
+    }
     if (!search.trim()) return true;
     const hay = [r.codeBr, r.name, r.motherName, r.guardianName, r.completedBy, r.migratedCodeVps]
       .filter(Boolean)
@@ -242,7 +288,31 @@ export default function BrRegistrationsPanel({
   });
 
   const migratedVpsCount = rows.filter((r) => !r.isTest && r.status === 'migrado_vps').length;
-  const archivedCount = rows.filter((r) => !r.isTest && r.status === 'arquivado').length;
+  const preRealRows = rows.filter((r) => !r.isTest && (r.status || 'pré-cadastro') === 'pré-cadastro');
+  const preCompleteCount = preRealRows.filter((r) => evaluateBrCompleteness(r, state.today).isComplete).length;
+  const prePendingCount = preRealRows.length - preCompleteCount;
+
+  function openRegistrationWhatsApp(r: Row) {
+    const d = computeBrDerived(r, state.today);
+    const guardian = r.guardianName || r.motherName || 'responsável';
+    const text = buildBrRegistrationWhatsAppMessage({
+      guardianName: guardian,
+      beneficiaryName: r.name || '',
+      unborn: d.unborn,
+      senderName: state.actor?.name || 'Equipe',
+      noProject: state.noProject || [],
+    });
+    const digits = firstWhatsAppDigits(r.guardianPhone || r.motherPhone || r.fatherPhone || '');
+    if (digits) {
+      window.open(`https://wa.me/${digits}?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+    } else {
+      setWaFallback({
+        title: `${r.codeBr || 'Inscrição BR'} · ${r.name || guardian}`,
+        text,
+        copied: false,
+      });
+    }
+  }
 
   function openNew() {
     resetImportState();
@@ -260,16 +330,6 @@ export default function BrRegistrationsPanel({
       household: resolveHouseholdMembers(r, state.today),
       ppiAnswers: { ...(r.ppiAnswers || {}) },
     });
-  }
-
-  function exportExcel(list: Row[], filename: string) {
-    const data = list.map((r) => brToExcelRow(r, state.today));
-    if (!data.length) return;
-    download(
-      xlsx(data, 'Relatório VPS'),
-      filename,
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    );
   }
 
   function mergeBundles(existing: SmartImportBundle | null, incoming: SmartImportBundle): SmartImportBundle {
@@ -434,6 +494,7 @@ export default function BrRegistrationsPanel({
   }
 
   const editDerived = editing ? computeBrDerived(editing, state.today) : null;
+  const editCompleteness = editing ? evaluateBrCompleteness(editing, state.today) : null;
   const setField = (k: string, v: any) =>
     setEditing((prev) => {
       if (!prev) return prev;
@@ -500,7 +561,9 @@ export default function BrRegistrationsPanel({
             </span>
           </div>
           <strong>{br.preregistrations}</strong>
-          <small>Não entram como ativos até ativar</small>
+          <small>
+            {preCompleteCount} completo(s) · {prePendingCount} com pendência(s)
+          </small>
         </div>
         <div className="metric card">
           <div className="metric-top">
@@ -526,14 +589,12 @@ export default function BrRegistrationsPanel({
         </div>
         <div className="metric card">
           <div className="metric-top">
-            <span>Migrados p/ VPS · Arquivados</span>
+            <span>Migrados para o VPS</span>
             <span className="metric-icon blue">
               <ArrowRightLeft size={21} />
             </span>
           </div>
-          <strong>
-            {migratedVpsCount} · {archivedCount}
-          </strong>
+          <strong>{migratedVpsCount}</strong>
           <small>Próximo código VPS: {br.nextCodeVps}</small>
         </div>
       </div>
@@ -543,17 +604,10 @@ export default function BrRegistrationsPanel({
           <div>
             <h2>Inscrições BR (Compassion · Pré-cadastro)</h2>
             <p>
-              Edite qualquer inscrição a qualquer momento (nenhum campo é obrigatório) e baixe o documento oficial completo de 13 páginas (ou separado: Formulário 6p, PPI 3p e Termos 4p) pronto para colher assinaturas.
+              Acompanhe quais cadastros já estão completos ou com pendências, chame o responsável no WhatsApp e baixe o pacote oficial de 13 páginas pronto para assinaturas.
             </p>
           </div>
           <div className="heading-actions">
-            <button
-              className="button"
-              disabled={!realRows.length}
-              onClick={() => exportExcel(filtered.length ? filtered : realRows, `VPS-Inscricoes-BR-${state.today}.xlsx`)}
-            >
-              <Download size={17} /> Baixar Excel ({filtered.length})
-            </button>
             {state.permissions?.brRegistrations?.save && (
               <button className="button primary" onClick={openNew}>
                 <Plus size={17} /> Nova inscrição BR
@@ -575,8 +629,16 @@ export default function BrRegistrationsPanel({
             <option value="pré-cadastro">Em pré-cadastro ({br.preregistrations})</option>
             <option value="ativo">Ativos no BR ({br.active})</option>
             <option value="migrado_vps">Migrados para VPS ({migratedVpsCount})</option>
-            <option value="arquivado">Arquivados / Não aceitos ({archivedCount})</option>
             <option value="all">Todas as inscrições ({realRows.length})</option>
+          </select>
+          <select
+            aria-label="Status de preenchimento"
+            value={completenessFilter}
+            onChange={(e) => setCompletenessFilter(e.target.value as 'all' | 'complete' | 'pending')}
+          >
+            <option value="all">Preenchimento: Todos ({statusScoped.length})</option>
+            <option value="complete">Completos ({completeInScope})</option>
+            <option value="pending">Com pendências ({pendingInScope})</option>
           </select>
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
             <input type="checkbox" checked={showTest} onChange={(e) => setShowTest(e.target.checked)} /> Mostrar teste
@@ -589,19 +651,21 @@ export default function BrRegistrationsPanel({
               <tr>
                 <th>Código BR</th>
                 <th>Beneficiário / Modalidade</th>
-                <th>Responsável / Mãe</th>
+                <th>Responsável / Contato</th>
                 <th>PPI · Renda (SM R$ 1.621)</th>
                 <th>Situação</th>
-                <th>Editar, Downloads (13p oficial) e Ativação</th>
+                <th>Ações e Downloads</th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((r) => {
                 const d = computeBrDerived(r, state.today);
+                const comp = evaluateBrCompleteness(r, state.today);
                 const st = r.status || 'pré-cadastro';
                 const badge = STATUS_BADGE[st] || { label: st, color: 'gray' };
                 const isHomeCare = String(r.serviceType || '').toLowerCase().includes('lar') || String(r.fundingType || '').toLowerCase().includes('lar');
                 const locked = !!r.codeLocked || st === 'ativo';
+                const hasPhone = Boolean(firstWhatsAppDigits(r.guardianPhone || r.motherPhone || r.fatherPhone || ''));
                 return (
                   <tr key={r.id}>
                     <td>
@@ -627,7 +691,7 @@ export default function BrRegistrationsPanel({
                       <small>{r.guardianPhone || r.motherPhone || 'Telefone não informado'}</small>
                     </td>
                     <td>
-                      <strong>PPI: {d.ppiScore !== null ? `${d.ppiScore} pts` : 'Incompleto'}</strong>
+                      <strong>PPI: {d.ppiScore !== null ? `${d.ppiScore} pts` : `${comp.ppiAnsweredCount}/10`}</strong>
                       <small>
                         {d.householdCount} moradores ({d.unborn ? 'sem nascituro' : 'c/ beneficiário'})
                       </small>
@@ -636,28 +700,39 @@ export default function BrRegistrationsPanel({
                       </small>
                     </td>
                     <td>
-                      <span className={'badge ' + badge.color}>{badge.label}</span>
-                      {r.isTest && <span className="badge gray">Teste</span>}
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 5 }}>
+                        {comp.isComplete ? (
+                          <span className="badge br-complete">Completo</span>
+                        ) : (
+                          <span
+                            className="badge red"
+                            title={comp.pendingTabs.map((t) => TABS.find((x) => x.id === t)?.label || t).join(', ')}
+                          >
+                            Pendências ({comp.pendingTabs.length})
+                          </span>
+                        )}
+                        <span className={'badge ' + badge.color}>{badge.label}</span>
+                        {r.isTest && <span className="badge gray">Teste</span>}
+                      </div>
                     </td>
                     <td>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        <button
+                          className="button wa-btn"
+                          onClick={() => openRegistrationWhatsApp(r)}
+                          title={hasPhone ? 'Enviar mensagem no WhatsApp para finalizar cadastro presencialmente' : 'Ver e copiar mensagem de WhatsApp'}
+                        >
+                          <MessageCircle size={14} /> WhatsApp
+                        </button>
                         <button className="button" onClick={() => openEdit(r)}>
                           Editar formulário
                         </button>
-                        <button className="button primary" onClick={() => downloadBrFullPacketPdf(r, state.today)} title="Baixar os 13 documentos oficiais preenchidos de uma só vez">
-                          <Download size={14} /> Baixar tudo (13p)
-                        </button>
-                        <button className="button" onClick={() => downloadBrBeneficiaryFormPdf(r, state.today)}>
-                          <Download size={14} /> Formulário (6p)
-                        </button>
-                        <button className="button" onClick={() => downloadBrPpiPdf(r, state.today)}>
-                          <Download size={14} /> PPI (3p)
-                        </button>
-                        <button className="button" onClick={() => downloadBrTermsPdf(r, classes, state.today)}>
-                          <Download size={14} /> Termos (4p)
-                        </button>
-                        <button className="button" onClick={() => exportExcel([r], `Inscricao-${r.codeBr || r.id.slice(0, 8)}.xlsx`)}>
-                          Excel
+                        <button
+                          className="button primary"
+                          onClick={() => downloadBrFullPacketPdf(r, state.today)}
+                          title="Baixar o documento oficial completo (13 páginas: PPI, Termos e Formulário)"
+                        >
+                          <Download size={14} /> Baixar termos e PPI
                         </button>
                         {br.canActivate && !r.isTest && st === 'pré-cadastro' && (
                           <button
@@ -677,29 +752,6 @@ export default function BrRegistrationsPanel({
                             <ArrowRightLeft size={14} /> Migrar p/ VPS
                           </button>
                         )}
-                        {br.canActivate && !r.isTest && st === 'pré-cadastro' && (
-                          <button
-                            className="button"
-                            disabled={busy}
-                            onClick={() =>
-                              act(
-                                { action: 'archiveBrRegistration', id: r.id, reason: 'Não aceito / arquivado para migração ao VPS' },
-                                'Inscrição marcada como arquivada / não aceita. Você pode migrá-la para o VPS quando quiser.'
-                              )
-                            }
-                          >
-                            <Archive size={14} /> Arquivar
-                          </button>
-                        )}
-                        {br.canActivate && st === 'arquivado' && (
-                          <button
-                            className="button"
-                            disabled={busy}
-                            onClick={() => act({ action: 'archiveBrRegistration', id: r.id, restore: true }, 'Inscrição reaberta como pré-cadastro.')}
-                          >
-                            Reabrir
-                          </button>
-                        )}
                         {r.linkedPersonId && onOpenPerson && (
                           <button className="button" onClick={() => onOpenPerson(r.linkedPersonId)}>
                             Ver cadastro ativo
@@ -715,6 +767,41 @@ export default function BrRegistrationsPanel({
           {!filtered.length && <p className="muted" style={{ padding: 20 }}>Nenhuma inscrição encontrada neste filtro.</p>}
         </div>
       </section>
+
+      {waFallback && (
+        <div className="scrim" onClick={() => setWaFallback(null)}>
+          <section role="dialog" aria-modal="true" className="dialog" style={{ maxWidth: 540 }} onClick={(e) => e.stopPropagation()}>
+            <header>
+              <div>
+                <small>WHATSAPP · INSCRIÇÃO BR</small>
+                <h2>{waFallback.title}</h2>
+              </div>
+              <button className="icon-btn" aria-label="Fechar" onClick={() => setWaFallback(null)}>
+                <X size={22} />
+              </button>
+            </header>
+            <p className="notice" style={{ marginBottom: 12 }}>
+              Telefone ainda não cadastrado neste pré-cadastro. Copie a mensagem abaixo ou informe o telefone em <strong>Editar formulário</strong>.
+            </p>
+            <textarea rows={9} readOnly value={waFallback.text} style={{ marginBottom: 12 }} />
+            <div className="modal-actions">
+              <button type="button" className="button" onClick={() => setWaFallback(null)}>
+                Fechar
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                onClick={() => {
+                  navigator.clipboard?.writeText(waFallback.text).catch(() => {});
+                  setWaFallback((prev) => (prev ? { ...prev, copied: true } : prev));
+                }}
+              >
+                <Copy size={15} /> {waFallback.copied ? 'Mensagem copiada!' : 'Copiar mensagem'}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
       {activating && (
         <div className="scrim" onClick={() => setActivating(null)}>
@@ -805,32 +892,55 @@ export default function BrRegistrationsPanel({
 
             {/* Hide downloads while creating a brand-new registration so the screen stays 100% focused on the registration steps */}
             {editing.id && (
-              <div className="document-actions" style={{ marginTop: 0, marginBottom: 14 }}>
-                <button type="button" className="button primary" onClick={() => downloadBrFullPacketPdf(editing, state.today)}>
-                  <Download size={15} /> Baixar tudo oficial (13p)
+              <div className="document-actions" style={{ marginTop: 0, marginBottom: 14, alignItems: 'center' }}>
+                <button
+                  type="button"
+                  className="button primary"
+                  onClick={() => downloadBrFullPacketPdf(editing, state.today)}
+                >
+                  <Download size={15} /> Baixar termos e PPI (13p)
                 </button>
-                <button type="button" className="button" onClick={() => downloadBrBeneficiaryFormPdf(editing, state.today)}>
-                  <Download size={15} /> Formulário (6p)
+                <button
+                  type="button"
+                  className="button wa-btn"
+                  onClick={() => openRegistrationWhatsApp(editing)}
+                >
+                  <MessageCircle size={15} /> WhatsApp
                 </button>
-                <button type="button" className="button" onClick={() => downloadBrPpiPdf(editing, state.today)}>
-                  <Download size={15} /> PPI + Ficha (3p)
-                </button>
-                <button type="button" className="button" onClick={() => downloadBrTermsPdf(editing, classes, state.today)}>
-                  <Download size={15} /> Termos (4p)
-                </button>
-                <button type="button" className="button" onClick={() => exportExcel([editing], `Inscricao-${editing.codeBr || 'rascunho'}.xlsx`)}>
-                  <Download size={15} /> Excel
+                <button
+                  type="button"
+                  className={'button ' + (editCompleteness?.isComplete ? 'br-complete-btn' : '')}
+                  onClick={() => setField('formCompleted', !(editCompleteness?.isComplete))}
+                  title="Alterar status de preenchimento entre Completo (azul) e Pendências"
+                >
+                  {editCompleteness?.isComplete ? (
+                    <>
+                      <CheckCircle2 size={15} /> Completo
+                    </>
+                  ) : (
+                    <>
+                      <AlertCircle size={15} /> Marcar como Completo
+                    </>
+                  )}
                 </button>
               </div>
             )}
 
-            {/* Intuitive visual Step-by-Step Wizard */}
+            {/* Intuitive visual Step-by-Step Wizard with per-step pending highlights */}
             <div className="wizard-wrap">
               <div className="wizard-head">
                 <strong>
                   Passo {currentTabIdx + 1} de {TABS.length}: {TABS[currentTabIdx]?.label}
                 </strong>
-                <small>{Math.round(((currentTabIdx + 1) / TABS.length) * 100)}% do roteiro</small>
+                <small style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                  {editCompleteness?.isComplete ? (
+                    <span className="badge br-complete">Completo</span>
+                  ) : (
+                    <span className="badge red">
+                      {editCompleteness?.pendingTabs.length || 0} etapa(s) com pendência
+                    </span>
+                  )}
+                </small>
               </div>
               <div className="wizard-progress" aria-hidden="true">
                 <span className="wizard-progress-bar" style={{ width: `${((currentTabIdx + 1) / TABS.length) * 100}%` }} />
@@ -838,25 +948,49 @@ export default function BrRegistrationsPanel({
               <div className="wizard-steps" role="tablist" aria-label="Etapas da inscrição BR">
                 {TABS.map((t, i) => {
                   const isActive = formTab === t.id;
-                  const isDone = i < currentTabIdx;
+                  const tabIssues = editCompleteness?.tabIssues?.[t.id] || [];
+                  const hasPending = tabIssues.length > 0;
+                  const isCompletedData = editCompleteness?.completedTabs?.includes(t.id) && !hasPending;
                   return (
                     <button
                       key={t.id}
                       type="button"
                       role="tab"
                       aria-selected={isActive}
-                      className={'wizard-step' + (isActive ? ' active' : '') + (isDone ? ' done' : '')}
+                      title={hasPending ? `Pendências nesta etapa: ${tabIssues.join(' · ')}` : t.label}
+                      className={
+                        'wizard-step' +
+                        (isActive ? ' active' : '') +
+                        (hasPending ? ' pending' : isCompletedData ? ' done' : '')
+                      }
                       onClick={() => {
                         setFormTab(t.id);
                         dialogRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
                       }}
                     >
-                      <span className="wizard-step-num">{isDone ? <Check size={12} /> : i + 1}</span>
+                      <span className="wizard-step-num">
+                        {hasPending ? '!' : isCompletedData ? <Check size={12} /> : i + 1}
+                      </span>
                       <span>{t.label}</span>
                     </button>
                   );
                 })}
               </div>
+              {editCompleteness && editCompleteness.pendingTabs.length > 0 && (
+                <div className="wizard-pending-summary">
+                  <AlertCircle size={14} />
+                  <span>
+                    <strong>Etapas com pendências:</strong>{' '}
+                    {editCompleteness.pendingTabs
+                      .map((tid) => {
+                        const label = TABS.find((t) => t.id === tid)?.label || tid;
+                        const detail = editCompleteness.tabIssues[tid]?.join(', ');
+                        return detail ? `${label} (${detail})` : label;
+                      })
+                      .join(' · ')}
+                  </span>
+                </div>
+              )}
             </div>
 
             {importFeedback && <p className="notice">{importFeedback}</p>}
@@ -1971,6 +2105,27 @@ export default function BrRegistrationsPanel({
                     <span>Informações complementares / visita (Ficha 019)</span>
                     <textarea rows={2} value={editing.observations || ''} onChange={(e) => setField('observations', e.target.value)} />
                   </label>
+                  <div className="notice wide" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                    <div>
+                      <strong>Situação final do preenchimento:</strong>{' '}
+                      {editCompleteness?.isComplete ? (
+                        <span className="badge br-complete">Completo</span>
+                      ) : (
+                        <span className="badge red">Pendências</span>
+                      )}
+                      <small style={{ display: 'block', marginTop: 4 }}>
+                        Cadastros com PPI respondido até esta etapa ficam como Completo (azul). Você pode ajustar manualmente abaixo.
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className={'button ' + (editCompleteness?.isComplete ? 'br-complete-btn' : 'primary')}
+                      onClick={() => setField('formCompleted', !(editCompleteness?.isComplete))}
+                    >
+                      <CheckCircle2 size={15} />{' '}
+                      {editCompleteness?.isComplete ? 'Marcado como Completo (voltar p/ Pendências)' : 'Marcar cadastro como Completo'}
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -2098,6 +2253,24 @@ export default function BrRegistrationsPanel({
                     <span>Tétano — Dose 2 (030)</span>
                     <input type="date" value={editing.tetanus2 || ''} onChange={(e) => setField('tetanus2', e.target.value)} />
                   </label>
+                  <div className="notice wide" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                    <div>
+                      <strong>Situação final do preenchimento:</strong>{' '}
+                      {editCompleteness?.isComplete ? (
+                        <span className="badge br-complete">Completo</span>
+                      ) : (
+                        <span className="badge red">Pendências</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      className={'button ' + (editCompleteness?.isComplete ? 'br-complete-btn' : 'primary')}
+                      onClick={() => setField('formCompleted', !(editCompleteness?.isComplete))}
+                    >
+                      <CheckCircle2 size={15} />{' '}
+                      {editCompleteness?.isComplete ? 'Marcado como Completo (voltar p/ Pendências)' : 'Marcar cadastro como Completo'}
+                    </button>
+                  </div>
                 </div>
               )}
 

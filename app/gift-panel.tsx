@@ -37,31 +37,35 @@ export function buildChristmasWhatsAppMessage(params: {
   participantName: string;
   senderName: string;
   hasPending: boolean;
+  sex?: string;
   noProject?: Array<{ day?: string; groupId?: string }>;
   now?: Date;
 }): string {
   const guardian = firstName(params.guardianName);
   const participant = String(params.participantName || 'a criança').trim();
-  const sender = String(params.senderName || 'Equipe').trim();
+  const senderFirst = firstName(params.senderName || 'Equipe');
+  const isFemale = String(params.sex || '').trim().toLowerCase().startsWith('f');
+  const pronoun = isFemale ? 'ela' : 'ele';
+  const possessive = isFemale ? 'dela' : 'dele';
   const shiftsBlock = formatAttendanceShiftsBlock(getNextAttendanceShifts(params.now || new Date(), params.noProject || []));
 
   if (params.hasPending) {
     return (
       `Olá, ${guardian}!\n` +
-      `Aqui é ${sender}, do *Projeto Viva para Servir*.\n\n` +
-      `${participant} está na lista para ganhar o *Presente de Natal*! 🎁\n` +
-      `Para que no dia da entrega receba o presente, precisa estar com todas as pendências em dia.\n\n` +
-      `Como consta pendência em aberto, pedimos que venha ao projeto com a criança para atualizarmos tudo. Assim, no dia da entrega não haverá nenhuma pendência e ${participant} receberá o presente!` +
+      `Aqui é ${senderFirst}, do *Projeto Viva para Servir*.\n\n` +
+      `Estou entrando em contato para avisar que *${participant}* vai receber o *Presente de Natal*! 🎁\n` +
+      `Para que ${pronoun} receba o presente no dia da entrega, precisa estar com todas as pendências em dia.\n\n` +
+      `Como consta pendência em aberto, pedimos que venha ao projeto com a criança para atualizarmos tudo. Sem esse comparecimento, não conseguiremos liberar a entrega do presente.` +
       shiftsBlock
     );
   }
 
   return (
     `Olá, ${guardian}!\n` +
-    `Aqui é ${sender}, do *Projeto Viva para Servir*.\n\n` +
-    `${participant} está na lista para ganhar o *Presente de Natal*! 🎁\n` +
-    `Para que no dia da entrega receba o presente, precisa estar com todas as pendências em dia.\n\n` +
-    `No momento não consta pendência em aberto no sistema. Caso haja algo para atualizar, pedimos que venha ao projeto com a criança antes da entrega. Em breve confirmaremos o dia!` +
+    `Aqui é ${senderFirst}, do *Projeto Viva para Servir*.\n\n` +
+    `Estou entrando em contato para avisar que *${participant}* vai receber o *Presente de Natal*! 🎁\n` +
+    `Para que ${pronoun} receba o presente no dia da entrega, você precisa vir ao projeto para coletarmos sua assinatura e realizarmos algumas atualizações no cadastro ${possessive}.\n\n` +
+    `Sem esse comparecimento, não conseguiremos liberar a entrega do presente.` +
     shiftsBlock
   );
 }
@@ -167,6 +171,7 @@ export default function GiftPanel({
       participantName: p.name,
       senderName: teacherName,
       hasPending: !!pend.hasPending,
+      sex: p.sex,
       noProject: state.noProject || [],
     });
     const phoneDigits = firstWhatsAppDigits(p.phone || '');
@@ -186,6 +191,7 @@ export default function GiftPanel({
       participantName: p.name,
       senderName: teacherName,
       hasPending: !!pend.hasPending,
+      sex: p.sex,
       noProject: state.noProject || [],
     });
     const phoneDigits = firstWhatsAppDigits(p.phone || '');

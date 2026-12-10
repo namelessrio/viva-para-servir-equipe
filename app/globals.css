@@ -453,14 +453,26 @@ tbody tr{transition:background .14s ease}
 .wizard-step{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:12px;font-weight:600;transition:all .16s cubic-bezier(.2,.8,.2,1)}
 .wizard-step:hover{border-color:var(--violet);color:var(--ink)}
 .wizard-step.done{border-color:rgba(16,185,129,.45);background:rgba(16,185,129,.1);color:#047857}
+.wizard-step.pending{border-color:rgba(220,38,38,.45);background:rgba(254,226,226,.7);color:#b91c1c}
 .wizard-step.active{background:var(--violet);border-color:var(--violet);color:#fff;box-shadow:0 4px 12px rgba(103,67,162,.28)}
 .wizard-step-num{width:19px;height:19px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:800;background:rgba(128,128,148,.16)}
 .wizard-step.done .wizard-step-num{background:#10b981;color:#fff}
+.wizard-step.pending .wizard-step-num{background:#dc2626;color:#fff}
 .wizard-step.active .wizard-step-num{background:rgba(255,255,255,.24);color:#fff}
+.wizard-pending-summary{display:flex;align-items:flex-start;gap:8px;margin-top:10px;padding:9px 12px;border-radius:10px;background:rgba(254,226,226,.65);border:1px solid rgba(220,38,38,.28);color:#991b1b;font-size:12.5px;line-height:1.45}
+.badge.br-complete{background:#2563eb !important;color:#ffffff !important;font-weight:700}
+.button.br-complete-btn{background:#2563eb;border-color:#2563eb;color:#ffffff}
+.button.br-complete-btn:hover{background:#1d4ed8;border-color:#1d4ed8;color:#ffffff}
+.button.wa-btn{background:#ecfdf5;border-color:#86efac;color:#15803d;font-weight:600}
+.button.wa-btn:hover{background:#dcfce7;border-color:#4ade80;color:#166534}
 :root[data-theme="dark"] .wizard-wrap{background:#1f1f25;border-color:#2e2e36}
 :root[data-theme="dark"] .wizard-step{background:#25252d;border-color:#34343f;color:#a8a8b5}
 :root[data-theme="dark"] .wizard-step.done{background:rgba(16,185,129,.16);border-color:rgba(16,185,129,.45);color:#6ee7b7}
+:root[data-theme="dark"] .wizard-step.pending{background:rgba(220,38,38,.22);border-color:rgba(248,113,113,.5);color:#fca5a5}
 :root[data-theme="dark"] .wizard-step.active{background:#7c52c9;border-color:#9d76f2;color:#fff}
+:root[data-theme="dark"] .wizard-pending-summary{background:rgba(220,38,38,.18);border-color:rgba(248,113,113,.4);color:#fecaca}
+:root[data-theme="dark"] .button.wa-btn{background:rgba(22,163,74,.2);border-color:rgba(74,222,128,.4);color:#86efac}
+:root[data-theme="dark"] .button.wa-btn:hover{background:rgba(22,163,74,.32);border-color:rgba(74,222,128,.65);color:#bbf7d0}
 @media(max-width:700px){
   .wizard-steps{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:4px}
   .wizard-step{white-space:nowrap;flex-shrink:0}
