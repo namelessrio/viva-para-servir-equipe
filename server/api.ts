@@ -11,6 +11,8 @@ import {can,isDirector,ownPerson,personView,formatKimono,projectState,profiles,v
 import {demonstration} from './demo';
 import {BR_DEFAULTS,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,nextBrCode,nextVpsCode,normalizeSex} from './br-registrations';
 import {healthStageLabel,isHealthCompletedStatus,nextVpsLetterCode,normalizeHealthStatus,normalizeVpsLetterType,resolveHealthStage} from './vps-letters';
+import {buildVpsLetterEmail,emailProviderStatus,sendExternalEmail} from './vps-email';
+import {canUseMailbox} from './mailbox';
 const db=()=>env.DB!;
 const stamp=()=>new Date().toISOString();
 async function globalRevision(){const r=await db().prepare("SELECT COALESCE((SELECT MAX(rowid) FROM vps2_audit),0) || ':' || CASE WHEN EXISTS(SELECT 1 FROM vps2_settings WHERE id='migration_complete') THEN 'copied' WHEN EXISTS(SELECT 1 FROM vps2_settings WHERE id='migration_manifest') THEN 'copying' ELSE 'none' END AS value").first<any>();return String(r?.value||'0:none')} 
@@ -22,7 +24,7 @@ const json=(body:any,status=200)=>Response.json(body,{status,headers:{'Cache-Con
 const kinds=['people','classes','attendance','letters','gifts','health','sponsors','requests','replacements','notifications','users','enrollments','points','reviews','rosterChecks','profileUpdates','brRegistrations','monthlyPlans','attendanceNotes','sponsorEvents','noProject','staff'];
 export async function rows(kind:string,archived=false){const r=await db().prepare('SELECT data,version,archived FROM vps2_entities WHERE kind=?'+(archived?'':' AND archived=0')).bind(kind).all();return r.results.map((r:any)=>({...JSON.parse(r.data),version:r.version,archived:!!r.archived}))}
 async function get(kind:string,recordId:string){const r:any=await db().prepare('SELECT data,version,archived FROM vps2_entities WHERE id=? AND kind=?').bind(kind+':'+recordId,kind).first();return r?{...JSON.parse(r.data),version:r.version,archived:!!r.archived}:null}
-async function actor(req:Request):Promise<Actor>{
+export async function actor(req:Request):Promise<Actor>{
  const session=readSessionFromRequest(req);
  const identity=session?.userId||req.headers.get('oai-authenticated-user-id');
  const email=(session?.email||req.headers.get('oai-authenticated-user-email')||'').toLowerCase();
@@ -174,7 +176,7 @@ async function state(u:Actor,month=today().slice(0,7)){
   const gCount=(all.gifts||[]).filter((g:any)=>g.personId===p.id&&String(g.status||'').toLowerCase()!=='entregue'&&Boolean(String(g.pending||'').trim())).length;
   participantPendingSummary[p.id]={hasPending:lCount+hCount+puCount+gCount>0,letters:lCount,health:hCount,profileUpdate:puCount,gifts:gCount};
  }
- return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),participantTotals,participantPendingSummary,brRegistrations,profileUpdates,...projected};
+ return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),participantTotals,participantPendingSummary,brRegistrations,profileUpdates,emailStatus:emailProviderStatus(),mailboxEnabled:canUseMailbox(u),...projected};
 }
 function exportRows(kind:string,s:any,start='',end='',group=''){
  const names=new Map(s.people.map((p:any)=>[p.id,p]));
@@ -214,7 +216,7 @@ function parseImport(kind:string,input:any[],people:any[],existing:any[]){
  }catch(e:any){errors.push({line:i+2,message:e.message})}});
  return {plan,errors};
 }
-function isSameOrigin(req:Request,url:URL){
+export function isSameOrigin(req:Request,url:URL){
  const origin=req.headers.get('origin');
  if(!origin)return true;
  if(origin===url.origin)return true;
@@ -459,6 +461,74 @@ export async function handle(req:Request){try{
  }
  if(b.action==='prepareEmail'){
   if(!can(u,'save','letters'))fail('Ação não autorizada.',403);return json({error:'O envio externo ainda não está conectado neste ambiente. A carta continua preservada em sua situação atual; use o documento gerado para validar o fluxo.'},409);
+ }
+ if(b.action==='sendVpsLetterEmail'){
+  if(!can(u,'save','letters')||u.role==='professor')fail('Somente direção, gestão ou acompanhamento pode enviar cartas por e-mail.',403);
+  const letter=await get('letters',str(b.id,100));if(!letter||letter.archived)fail('Carta não encontrada.',404);
+  if(letter.program!=='VPS')fail('O envio direto por e-mail é exclusivo do programa VPS.',400);
+  const person=await get('people',letter.personId);if(!person||person.archived)fail('Participante não encontrado.',404);
+  const sponsors=await rows('sponsors');
+  const sponsor=(b.sponsorId?sponsors.find((sp:any)=>sp.id===b.sponsorId):null)||(letter.sponsorId?sponsors.find((sp:any)=>sp.id===letter.sponsorId):null)||sponsors.find((sp:any)=>(sp.personIds||[]).includes(person.id))||null;
+  const toEmail=str(b.toEmail||sponsor?.email||'',254);
+  if(!toEmail||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail))fail('Informe um e-mail válido do padrinho ou madrinha.');
+  const attachments:{filename:string;contentType:string;contentBase64:string}[]=[];
+  let attachmentKind:'pdf'|'image'='pdf';
+  let savedFileId='';
+  if(b.mode==='file_attach'&&b.fileId){
+   if(!env.BUCKET)fail('Armazenamento indisponível.',503);
+   const meta:any=await db().prepare("SELECT * FROM vps2_files WHERE id=? AND kind='letters' AND record_id=?").bind(str(b.fileId,100),letter.id).first();
+   if(!meta)fail('Anexo não encontrado nesta carta.',404);
+   const obj=await env.BUCKET!.get(meta.storage_key);if(!obj)fail('Arquivo do anexo não encontrado.',404);
+   const arrBuf=await new Response(obj!.body).arrayBuffer();
+   const b64=Buffer.from(arrBuf).toString('base64');
+   attachmentKind=/^image\//i.test(meta.mime||'')?'image':'pdf';
+   attachments.push({filename:meta.name||`${letter.letterCode||letter.id}.pdf`,contentType:meta.mime||'application/pdf',contentBase64:b64});
+  }else if(b.generatedPdfBase64){
+   const rawB64=String(b.generatedPdfBase64||'').replace(/^data:[^;]+;base64,/,'').trim();
+   const pdfBuf=Buffer.from(rawB64,'base64');
+   if(pdfBuf.length<100||pdfBuf.length>5*1024*1024||pdfBuf.subarray(0,5).toString('ascii')!=='%PDF-')fail('PDF gerado inválido.');
+   const filename=str(b.generatedFilename||`${letter.letterCode||letter.id}.pdf`,150).replace(/[\r\n]/g,'');
+   attachments.push({filename,contentType:'application/pdf',contentBase64:rawB64});
+   if(env.BUCKET){
+    savedFileId=id();
+    const storageKey='vps2/letters/'+letter.id+'/'+savedFileId;
+    await env.BUCKET!.put(storageKey,new Uint8Array(pdfBuf),{httpMetadata:{contentType:'application/pdf'}});
+    await db().batch([
+     db().prepare('INSERT INTO vps2_files(id,kind,record_id,name,mime,size,storage_key,actor,created) VALUES(?,?,?,?,?,?,?,?,?)').bind(savedFileId,'letters',letter.id,filename,'application/pdf',pdfBuf.length,storageKey,u.identity,stamp()),
+     auditStatement(u,'gerar PDF da carta VPS','letters',letter.id,null,{fileId:savedFileId,name:filename,size:pdfBuf.length})
+    ]);
+   }
+  }else{
+   fail('Envie o texto da carta para gerar o PDF ou selecione um anexo (JPEG/PNG/PDF).');
+  }
+  const built=buildVpsLetterEmail({
+   letterType:letter.type,
+   letterCode:letter.letterCode||letter.id,
+   participantName:person.name,
+   participantCode:person.codeVps||person.codeBr||'',
+   sponsorName:str(b.sponsorName||sponsor?.name||'Padrinho / Madrinha',150),
+   attachmentKind,
+   customNote:str(b.customNote,1000),
+  });
+  const finalSubject=str(b.subject||built.subject,240);
+  const finalText=str(b.emailText||built.text,12000);
+  const sendRes=await sendExternalEmail({to:toEmail,subject:finalSubject,text:finalText,html:built.html,attachments});
+  if(!sendRes.ok){
+   return json({error:sendRes.error,configured:sendRes.configured,savedFileId:savedFileId||undefined},sendRes.configured?502:409);
+  }
+  const nextLetter={
+   ...letter,
+   status:'enviada',
+   body:b.body!==undefined?str(b.body,10000):letter.body,
+   verse:b.verse!==undefined?str(b.verse,400):letter.verse,
+   sponsorId:sponsor?.id||letter.sponsorId||'',
+   sentAt:stamp(),
+   sentTo:toEmail,
+   sentProvider:sendRes.provider,
+   sentMessageId:sendRes.messageId||'',
+  };
+  const updated=await write(u,'letters',nextLetter,letter,'enviar carta VPS por e-mail');
+  return json({ok:true,sentTo:toEmail,provider:sendRes.provider,messageId:sendRes.messageId,savedFileId:savedFileId||undefined,record:updated});
  }
  fail('Ação não encontrada.',404);
  }catch(e:any){return json({error:e.message||'Não foi possível concluir.',...e.partial},e.status||400)}}
