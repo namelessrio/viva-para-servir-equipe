@@ -25,6 +25,7 @@ export default function VpsLetterEmailModal({
   profile,
   busy,
   onUploadFile,
+  onDownloadFile,
   onSaveDraft,
   onSend,
   onClose,
@@ -37,6 +38,7 @@ export default function VpsLetterEmailModal({
   profile: string;
   busy: boolean;
   onUploadFile: (file: File, letterId: string) => Promise<void>;
+  onDownloadFile?: (fileId: string) => Promise<void>;
   onSaveDraft: (patch: Row) => Promise<any>;
   onSend: (payload: Row) => Promise<any>;
   onClose: () => void;
@@ -122,11 +124,12 @@ export default function VpsLetterEmailModal({
   async function handlePreviewPdf(blank = false) {
     setLocalError('');
     try {
+      const effectiveBlank = blank || !bodyText.trim();
       const { bytes, filename } = await buildVpsLetterPdfBytes(
         { ...letter, body: bodyText, verse: verseText },
         person,
         activeSponsor,
-        { blank, bodyOverride: bodyText, verse: verseText }
+        { blank: effectiveBlank, bodyOverride: bodyText, verse: verseText }
       );
       download(bytes, filename, 'application/pdf');
     } catch (e: any) {
@@ -159,7 +162,7 @@ export default function VpsLetterEmailModal({
         sponsorId: selectedSponsorId || letter.sponsorId || '',
       });
     } catch (e: any) {
-      setLocalError(e?.message || 'Não foi possível salvar o texto da carta.');
+      setLocalError(e?.message || 'Não foi possível salvar os dados da carta.');
     } finally {
       setSavingDraft(false);
     }
@@ -170,7 +173,7 @@ export default function VpsLetterEmailModal({
     setLocalError('');
     const cleanEmail = toEmail.trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-      setLocalError('Informe um e-mail válido do padrinho ou madrinha.');
+      setLocalError('Informe um e-mail válido do padrinho ou madrinha antes de enviar.');
       return;
     }
 
@@ -190,7 +193,7 @@ export default function VpsLetterEmailModal({
 
       if (mode === 'text_pdf') {
         if (!bodyText.trim()) {
-          setLocalError('Digite ou cole o texto da carta do participante para gerar o PDF, ou mude para "Enviar foto / PDF anexado".');
+          setLocalError('Digite ou cole o texto da carta do participante para gerar o PDF, ou mude para "Subir foto ou PDF da carta".');
           setSending(false);
           return;
         }
@@ -206,7 +209,7 @@ export default function VpsLetterEmailModal({
         payload.generatedFilename = filename;
       } else {
         if (!selectedFileId) {
-          setLocalError('Anexe ou selecione a foto (JPEG/PNG) ou o PDF da carta escrita à mão antes de enviar.');
+          setLocalError('Anexe ou selecione a foto (JPEG/PNG) ou o PDF da carta antes de enviar.');
           setSending(false);
           return;
         }
@@ -229,14 +232,14 @@ export default function VpsLetterEmailModal({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="Enviar carta VPS por e-mail"
+        aria-label="Organizar e enviar carta VPS"
         className="dialog"
-        style={{ maxWidth: 680 }}
+        style={{ maxWidth: 700 }}
         onClick={(e) => e.stopPropagation()}
       >
         <header>
           <div>
-            <small>CORRESPONDÊNCIA VPS · ENVIO POR E-MAIL</small>
+            <small>CARTA VPS · {letter.type || 'Correspondência'}</small>
             <h2>
               {person.name} · {letter.letterCode}
             </h2>
@@ -246,27 +249,137 @@ export default function VpsLetterEmailModal({
           </button>
         </header>
 
-        {!emailStatus?.configured && (
-          <div className="notice" style={{ marginBottom: 12 }}>
-            <Mail size={18} />
-            <span>
-              <strong>Envio externo aguardando credencial:</strong> configure <code>SMTP_USER</code> e <code>SMTP_PASS</code> (ou{' '}
-              <code>RESEND_API_KEY</code>) na Vercel para disparar o e-mail real. Você já pode testar o PDF e conferir o corpo completo abaixo.
-            </span>
-          </div>
-        )}
-
         <form onSubmit={handleSubmit}>
+          {/* STEP 1: Letter Content (Text -> Purple VPS PDF OR Upload PDF/Photo) */}
           <div className="tabs" style={{ marginBottom: 14 }}>
             <button type="button" className={mode === 'text_pdf' ? 'active' : ''} onClick={() => setMode('text_pdf')}>
-              <FileText size={15} /> Texto → PDF roxo VPS
+              <FileText size={15} /> Digitar texto (gera PDF da carta)
             </button>
             <button type="button" className={mode === 'file_attach' ? 'active' : ''} onClick={() => setMode('file_attach')}>
-              <ImageIcon size={15} /> Foto (JPEG/PNG) ou PDF manuscrito
+              <ImageIcon size={15} /> Subir foto ou PDF da carta ({attachedFiles.length})
             </button>
           </div>
 
           <div className="form-grid">
+            {mode === 'text_pdf' ? (
+              <>
+                <label className="field wide">
+                  <span>Texto da carta do participante (inserido automaticamente no PDF roxo VPS)</span>
+                  <textarea
+                    rows={7}
+                    placeholder="Digite ou cole aqui a carta do participante... Se preferir preencher depois, basta fechar — a carta já está salva em Correspondências."
+                    value={bodyText}
+                    onChange={(e) => setBodyText(e.target.value)}
+                  />
+                </label>
+                <label className="field wide">
+                  <span>Versículo ou recado especial (opcional — quadro inferior do PDF)</span>
+                  <input
+                    type="text"
+                    placeholder='Ex.: "Tudo posso naquele que me fortalece." - Filipenses 4:13'
+                    value={verseText}
+                    onChange={(e) => setVerseText(e.target.value)}
+                  />
+                </label>
+              </>
+            ) : (
+              <div className="field wide">
+                <span>Arquivo da carta (foto JPEG/PNG ou PDF)</span>
+                {attachedFiles.length > 0 ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                    {attachedFiles.map((f) => (
+                      <div
+                        key={f.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '8px 10px',
+                          borderRadius: 10,
+                          border: '1px solid var(--line)',
+                        }}
+                      >
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1 }}>
+                          <input
+                            type="radio"
+                            name="vpsAttachFile"
+                            checked={selectedFileId === f.id}
+                            onChange={() => {
+                              setSelectedFileId(f.id);
+                              setEditedManually(false);
+                            }}
+                          />
+                          <strong>{f.name}</strong>
+                          <small className="muted">({Math.max(1, Math.ceil((f.size || 0) / 1024))} KB)</small>
+                        </label>
+                        {onDownloadFile && (
+                          <button
+                            type="button"
+                            className="button"
+                            style={{ minHeight: 32, padding: '4px 10px', fontSize: 12 }}
+                            onClick={() => onDownloadFile(f.id)}
+                          >
+                            <Download size={13} /> Baixar
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted" style={{ marginBottom: 10 }}>
+                    Nenhum arquivo enviado ainda. Suba abaixo a foto (JPEG/PNG) ou o PDF da carta escrita à mão.
+                  </p>
+                )}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  <label className="button primary" style={{ cursor: uploading ? 'wait' : 'pointer' }}>
+                    <Upload size={15} /> {uploading ? 'Enviando arquivo…' : 'Subir foto (JPEG/PNG) ou PDF'}
+                    <input
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,image/jpeg,image/png,application/pdf"
+                      className="file-input"
+                      disabled={uploading}
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        await handleQuickUpload(f);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* Quick PDF Downloads — works both filled AND blank! */}
+            <div className="field wide" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <button type="button" className="button" onClick={() => handlePreviewPdf(false)}>
+                <Download size={15} /> {bodyText.trim() ? 'Baixar PDF preenchido' : 'Baixar carta (PDF)'}
+              </button>
+              <button type="button" className="button" onClick={() => handlePreviewPdf(true)}>
+                <FileText size={15} /> Baixar em branco (p/ imprimir)
+              </button>
+              <button type="button" className="button" disabled={savingDraft || sending || busy} onClick={handleSaveDraft}>
+                <Save size={15} /> {savingDraft ? 'Salvando…' : 'Salvar texto'}
+              </button>
+            </div>
+
+            {/* STEP 2: Sponsor & Email details */}
+            <div className="wide" style={{ borderTop: '1px solid var(--line)', paddingTop: 14, marginTop: 4 }}>
+              <small style={{ fontWeight: 700, letterSpacing: '.06em', color: 'var(--violet)' }}>
+                ENVIO POR E-MAIL AO PADRINHO / MADRINHA
+              </small>
+            </div>
+
+            {!emailStatus?.configured && (
+              <div className="notice wide">
+                <Mail size={17} />
+                <span>
+                  Você já pode preencher, salvar, anexar e baixar o PDF normalmente. Para o disparo automático por e-mail, basta cadastrar{' '}
+                  <code>SMTP_USER</code> e <code>SMTP_PASS</code> na Vercel.
+                </span>
+              </div>
+            )}
+
             <label className="field">
               <span>Padrinho / Madrinha vinculado</span>
               <select value={selectedSponsorId} onChange={(e) => onSelectSponsor(e.target.value)}>
@@ -279,10 +392,9 @@ export default function VpsLetterEmailModal({
               </select>
             </label>
             <label className="field">
-              <span>E-mail de destino *</span>
+              <span>E-mail de destino</span>
               <input
                 type="email"
-                required
                 placeholder="padrinho@exemplo.com"
                 value={toEmail}
                 onChange={(e) => setToEmail(e.target.value)}
@@ -300,95 +412,6 @@ export default function VpsLetterEmailModal({
                 }}
               />
             </label>
-
-            {mode === 'text_pdf' ? (
-              <>
-                <label className="field wide">
-                  <span>Texto da carta do participante (será inserido automaticamente no PDF roxo VPS)</span>
-                  <textarea
-                    rows={6}
-                    placeholder="Cole ou digite aqui a carta escrita pelo participante..."
-                    value={bodyText}
-                    onChange={(e) => setBodyText(e.target.value)}
-                  />
-                </label>
-                <label className="field wide">
-                  <span>Versículo, pedido de oração ou recado especial (opcional — quadro inferior do PDF)</span>
-                  <input
-                    type="text"
-                    placeholder='Ex.: "Tudo posso naquele que me fortalece." - Filipenses 4:13'
-                    value={verseText}
-                    onChange={(e) => setVerseText(e.target.value)}
-                  />
-                </label>
-                <div className="field wide" style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  <button type="button" className="button" onClick={() => handlePreviewPdf(false)}>
-                    <Download size={15} /> Baixar prévia do PDF preenchido
-                  </button>
-                  <button type="button" className="button" onClick={() => handlePreviewPdf(true)}>
-                    <FileText size={15} /> Baixar modelo em branco p/ imprimir
-                  </button>
-                </div>
-              </>
-            ) : (
-              <div className="field wide">
-                <span>Arquivo da carta manuscrita (JPEG, PNG ou PDF)</span>
-                {attachedFiles.length > 0 ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
-                    {attachedFiles.map((f) => (
-                      <label
-                        key={f.id}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 8,
-                          padding: '8px 10px',
-                          borderRadius: 10,
-                          border: '1px solid var(--line)',
-                          cursor: 'pointer',
-                        }}
-                      >
-                        <input
-                          type="radio"
-                          name="vpsAttachFile"
-                          checked={selectedFileId === f.id}
-                          onChange={() => {
-                            setSelectedFileId(f.id);
-                            setEditedManually(false);
-                          }}
-                        />
-                        <strong>{f.name}</strong>
-                        <small className="muted">({Math.max(1, Math.ceil((f.size || 0) / 1024))} KB)</small>
-                      </label>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="muted" style={{ marginBottom: 8 }}>
-                    Nenhum arquivo anexado ainda nesta carta. Suba abaixo a foto (JPEG/PNG) ou o PDF escaneado.
-                  </p>
-                )}
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                  <label className="button" style={{ cursor: uploading ? 'wait' : 'pointer' }}>
-                    <Upload size={15} /> {uploading ? 'Enviando anexo…' : 'Anexar foto (JPEG/PNG) ou PDF'}
-                    <input
-                      type="file"
-                      accept=".pdf,.jpg,.jpeg,.png,image/jpeg,image/png,application/pdf"
-                      className="file-input"
-                      disabled={uploading}
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        await handleQuickUpload(f);
-                        e.target.value = '';
-                      }}
-                    />
-                  </label>
-                  <button type="button" className="button" onClick={() => handlePreviewPdf(true)}>
-                    <Download size={15} /> Baixar folha roxa p/ imprimir
-                  </button>
-                </div>
-              </div>
-            )}
-
             <label className="field wide">
               <span>Assunto do e-mail ({previewEmail.type})</span>
               <input
@@ -403,7 +426,7 @@ export default function VpsLetterEmailModal({
             <label className="field wide">
               <span>Corpo do e-mail (inclui site oficial e PIX CNPJ 51.329.490/0001-05)</span>
               <textarea
-                rows={9}
+                rows={7}
                 value={emailText}
                 onChange={(e) => {
                   setEmailText(e.target.value);
@@ -421,14 +444,14 @@ export default function VpsLetterEmailModal({
 
           <div className="modal-actions" style={{ marginTop: 14 }}>
             <button type="button" className="button" disabled={sending || savingDraft || busy} onClick={onClose}>
-              Cancelar
+              Fechar (deixar em Correspondências)
             </button>
             <button type="button" className="button" disabled={sending || savingDraft || busy} onClick={handleSaveDraft}>
-              <Save size={16} /> {savingDraft ? 'Salvando texto…' : 'Salvar texto'}
+              <Save size={16} /> {savingDraft ? 'Salvando…' : 'Salvar alterações'}
             </button>
             <button type="submit" className="button primary" disabled={sending || savingDraft || busy || uploading}>
               {sending ? <Check size={16} /> : <Send size={16} />}
-              {sending ? 'Enviando e-mail…' : 'Enviar carta por e-mail'}
+              {sending ? 'Enviando e-mail…' : 'Enviar ao padrinho'}
             </button>
           </div>
         </form>

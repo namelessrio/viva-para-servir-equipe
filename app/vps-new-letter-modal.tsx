@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { MailPlus, Sparkles, X } from 'lucide-react';
+import { Check, MailPlus, Search, Sparkles, X } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
 import { VPS_LETTER_TYPES, nextVpsLetterCode, type VpsLetterType } from '../server/vps-letters';
 
@@ -47,14 +47,26 @@ export default function VpsNewLetterModal({
   onClose: () => void;
 }) {
   const locked = Boolean(initialPerson?.id);
-  const [personId, setPersonId] = useState(initialPerson?.id || vpsPeople[0]?.id || '');
+  const sortedVpsPeople = useMemo(
+    () => [...vpsPeople].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR')),
+    [vpsPeople]
+  );
+
+  const [personSearch, setPersonSearch] = useState('');
+  const [personId, setPersonId] = useState(initialPerson?.id || '');
   const [letterType, setLetterType] = useState<VpsLetterType>('Carta de Relacionamento');
   const [due, setDue] = useState(today);
   const [saving, setSaving] = useState(false);
 
+  const filteredPeople = useMemo(() => {
+    const q = personSearch.trim().toLowerCase();
+    if (!q) return sortedVpsPeople;
+    return sortedVpsPeople.filter((p) => `${p.name || ''} ${p.codeVps || ''} ${p.codeBr || ''}`.toLowerCase().includes(q));
+  }, [sortedVpsPeople, personSearch]);
+
   const selectedPerson = useMemo(
-    () => (locked ? initialPerson : vpsPeople.find((p) => p.id === personId) || vpsPeople[0] || null),
-    [locked, initialPerson, vpsPeople, personId]
+    () => (locked ? initialPerson : sortedVpsPeople.find((p) => p.id === personId) || null),
+    [locked, initialPerson, sortedVpsPeople, personId]
   );
 
   const linkedSponsors = useMemo(() => {
@@ -63,8 +75,8 @@ export default function VpsNewLetterModal({
   }, [sponsors, selectedPerson?.id]);
 
   const [sponsorId, setSponsorId] = useState(linkedSponsors[0]?.id || '');
-
   const effectiveSponsorId = sponsorId || linkedSponsors[0]?.id || '';
+
   const generatedCode = useMemo(
     () => (selectedPerson ? nextVpsLetterCode(selectedPerson, letterType, letters) : ''),
     [selectedPerson, letterType, letters]
@@ -98,7 +110,7 @@ export default function VpsNewLetterModal({
         aria-modal="true"
         aria-label="Nova carta VPS"
         className="dialog"
-        style={{ maxWidth: 560 }}
+        style={{ maxWidth: 590 }}
         onClick={(e) => e.stopPropagation()}
       >
         <header>
@@ -124,31 +136,54 @@ export default function VpsNewLetterModal({
               <span className="badge purple">{generatedCode}</span>
             </div>
           ) : (
-            <div className="form-grid" style={{ marginBottom: 14 }}>
-              <label className="field wide">
-                <span>Participante VPS *</span>
-                <select
-                  required
-                  value={selectedPerson?.id || ''}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setPersonId(nextId);
-                    const sp = sponsors.find((s) => (s.personIds || []).includes(nextId));
-                    setSponsorId(sp?.id || '');
-                  }}
-                >
-                  {vpsPeople.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.codeVps || p.codeBr || 'VPS'})
-                    </option>
-                  ))}
-                </select>
+            <div className="field wide" style={{ marginBottom: 14 }}>
+              <span>1. Digite o nome e escolha o participante VPS *</span>
+              <label className="search" style={{ width: '100%', marginTop: 4 }}>
+                <Search size={16} />
+                <input
+                  type="text"
+                  autoFocus
+                  placeholder="Digite o nome ou código VPS do participante..."
+                  value={personSearch}
+                  onChange={(e) => setPersonSearch(e.target.value)}
+                />
               </label>
+              <div className="vps-person-picker" role="listbox" aria-label="Participantes VPS">
+                {filteredPeople.slice(0, 30).map((p) => {
+                  const isSel = selectedPerson?.id === p.id;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      role="option"
+                      aria-selected={isSel}
+                      className={'vps-person-option' + (isSel ? ' active' : '')}
+                      onClick={() => {
+                        setPersonId(p.id);
+                        const sp = sponsors.find((s) => (s.personIds || []).includes(p.id));
+                        setSponsorId(sp?.id || '');
+                      }}
+                    >
+                      <ParticipantAvatar person={p} profile={profile} />
+                      <span className="vps-person-info">
+                        <strong>{p.name}</strong>
+                        <small>{p.codeVps || p.codeBr || 'VPS'}</small>
+                      </span>
+                      {isSel && <Check size={16} />}
+                    </button>
+                  );
+                })}
+                {!filteredPeople.length && (
+                  <p className="muted" style={{ padding: '12px 14px', fontSize: 13 }}>
+                    Nenhum participante VPS encontrado para &ldquo;{personSearch}&rdquo;.
+                  </p>
+                )}
+              </div>
             </div>
           )}
 
           <div className="field wide" style={{ marginBottom: 14 }}>
-            <span>Escolha o tipo de carta VPS *</span>
+            <span>{locked ? '1. Escolha o tipo de carta VPS *' : '2. Escolha o tipo de carta VPS *'}</span>
             <div className="vps-type-grid">
               {VPS_LETTER_TYPES.map((t) => {
                 const meta = TYPE_META[t];
@@ -172,7 +207,7 @@ export default function VpsNewLetterModal({
           <div className="form-grid">
             <label className="field">
               <span>Código gerado automaticamente</span>
-              <input type="text" value={generatedCode} readOnly style={{ fontWeight: 700 }} />
+              <input type="text" value={generatedCode || 'Selecione o participante'} readOnly style={{ fontWeight: 700 }} />
             </label>
             <label className="field">
               <span>Prazo</span>
@@ -181,7 +216,7 @@ export default function VpsNewLetterModal({
             <label className="field wide">
               <span>Padrinho / Madrinha (opcional)</span>
               <select value={effectiveSponsorId} onChange={(e) => setSponsorId(e.target.value)}>
-                <option value="">Selecionar depois ao enviar o e-mail</option>
+                <option value="">Selecionar depois na carta</option>
                 {(linkedSponsors.length ? linkedSponsors : sponsors).map((sp) => (
                   <option key={sp.id} value={sp.id}>
                     {sp.name} {sp.email ? `(${sp.email})` : ''}
@@ -193,7 +228,7 @@ export default function VpsNewLetterModal({
 
           <p className="muted" style={{ marginTop: 12, fontSize: 13 }}>
             <Sparkles size={14} style={{ display: 'inline', verticalAlign: 'middle', marginRight: 5 }} />
-            A carta será criada em <strong>Correspondências → VPS</strong>. Lá você poderá digitar o texto (ou anexar foto/PDF) e enviar direto para o e-mail do padrinho.
+            Ao criar, a carta entra em <strong>Correspondências → VPS</strong> e já abre para você digitar o texto, anexar foto/PDF ou baixar o modelo em branco para imprimir.
           </p>
 
           <div className="modal-actions" style={{ marginTop: 14 }}>
@@ -201,7 +236,7 @@ export default function VpsNewLetterModal({
               Cancelar
             </button>
             <button type="submit" className="button primary" disabled={saving || busy || !selectedPerson?.id}>
-              <MailPlus size={16} /> {saving ? 'Criando carta…' : 'Criar carta VPS'}
+              <MailPlus size={16} /> {saving ? 'Criando carta…' : 'Criar e abrir carta'}
             </button>
           </div>
         </form>

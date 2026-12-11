@@ -12,6 +12,7 @@ import {demonstration} from './demo';
 import {BR_DEFAULTS,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,nextBrCode,nextVpsCode,normalizeSex} from './br-registrations';
 import {healthStageLabel,isHealthCompletedStatus,nextVpsLetterCode,normalizeHealthStatus,normalizeVpsLetterType,resolveHealthStage} from './vps-letters';
 import {buildVpsLetterEmail,emailProviderStatus,sendExternalEmail} from './vps-email';
+import {canUseMailbox} from './mailbox';
 const db=()=>env.DB!;
 const stamp=()=>new Date().toISOString();
 async function globalRevision(){const r=await db().prepare("SELECT COALESCE((SELECT MAX(rowid) FROM vps2_audit),0) || ':' || CASE WHEN EXISTS(SELECT 1 FROM vps2_settings WHERE id='migration_complete') THEN 'copied' WHEN EXISTS(SELECT 1 FROM vps2_settings WHERE id='migration_manifest') THEN 'copying' ELSE 'none' END AS value").first<any>();return String(r?.value||'0:none')} 
@@ -23,7 +24,7 @@ const json=(body:any,status=200)=>Response.json(body,{status,headers:{'Cache-Con
 const kinds=['people','classes','attendance','letters','gifts','health','sponsors','requests','replacements','notifications','users','enrollments','points','reviews','rosterChecks','profileUpdates','brRegistrations','monthlyPlans','attendanceNotes','sponsorEvents','noProject','staff'];
 export async function rows(kind:string,archived=false){const r=await db().prepare('SELECT data,version,archived FROM vps2_entities WHERE kind=?'+(archived?'':' AND archived=0')).bind(kind).all();return r.results.map((r:any)=>({...JSON.parse(r.data),version:r.version,archived:!!r.archived}))}
 async function get(kind:string,recordId:string){const r:any=await db().prepare('SELECT data,version,archived FROM vps2_entities WHERE id=? AND kind=?').bind(kind+':'+recordId,kind).first();return r?{...JSON.parse(r.data),version:r.version,archived:!!r.archived}:null}
-async function actor(req:Request):Promise<Actor>{
+export async function actor(req:Request):Promise<Actor>{
  const session=readSessionFromRequest(req);
  const identity=session?.userId||req.headers.get('oai-authenticated-user-id');
  const email=(session?.email||req.headers.get('oai-authenticated-user-email')||'').toLowerCase();
@@ -175,7 +176,7 @@ async function state(u:Actor,month=today().slice(0,7)){
   const gCount=(all.gifts||[]).filter((g:any)=>g.personId===p.id&&String(g.status||'').toLowerCase()!=='entregue'&&Boolean(String(g.pending||'').trim())).length;
   participantPendingSummary[p.id]={hasPending:lCount+hCount+puCount+gCount>0,letters:lCount,health:hCount,profileUpdate:puCount,gifts:gCount};
  }
- return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),participantTotals,participantPendingSummary,brRegistrations,profileUpdates,emailStatus:emailProviderStatus(),...projected};
+ return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),participantTotals,participantPendingSummary,brRegistrations,profileUpdates,emailStatus:emailProviderStatus(),mailboxEnabled:canUseMailbox(u),...projected};
 }
 function exportRows(kind:string,s:any,start='',end='',group=''){
  const names=new Map(s.people.map((p:any)=>[p.id,p]));
@@ -215,7 +216,7 @@ function parseImport(kind:string,input:any[],people:any[],existing:any[]){
  }catch(e:any){errors.push({line:i+2,message:e.message})}});
  return {plan,errors};
 }
-function isSameOrigin(req:Request,url:URL){
+export function isSameOrigin(req:Request,url:URL){
  const origin=req.headers.get('origin');
  if(!origin)return true;
  if(origin===url.origin)return true;

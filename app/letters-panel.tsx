@@ -384,11 +384,6 @@ export default function LettersPanel({
             )}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            {!teacher && state.permissions?.letters?.save && onNewVpsLetter && letterProgram === '' && (
-              <button type="button" className="button primary" onClick={onNewVpsLetter}>
-                <MailPlus size={16} /> Nova carta VPS
-              </button>
-            )}
             {canConfer && (
               <button
                 type="button"
@@ -641,11 +636,11 @@ export default function LettersPanel({
                       </small>
                       {attachedPdf ? (
                         <span className="badge blue" style={{ marginTop: 3 }} title={attachedPdf.name}>
-                          PDF oficial anexado
+                          {/^image\//i.test(attachedPdf.mime || '') ? 'Foto da carta anexada' : 'PDF oficial anexado'}
                         </span>
                       ) : l.program === 'VPS' ? (
-                        <span className="badge purple" style={{ marginTop: 3 }}>
-                          {String(l.body || '').trim() ? 'Modelo VPS · Texto preenchido' : 'Modelo VPS · Sem texto'}
+                        <span className={String(l.body || '').trim() ? 'badge purple' : 'badge amber'} style={{ marginTop: 3 }}>
+                          {String(l.body || '').trim() ? 'Carta VPS · Texto preenchido' : 'Carta VPS · Aguardando texto/arquivo'}
                         </span>
                       ) : null}
                     </td>
@@ -706,9 +701,15 @@ export default function LettersPanel({
                             type="button"
                             className="button"
                             onClick={() => onOpenLetterPdf(l, attachedPdf)}
-                            title={attachedPdf ? `Baixar carta ${attachedPdf.name}` : 'Baixar carta VPS'}
+                            title={
+                              attachedPdf
+                                ? `Baixar ${attachedPdf.name}`
+                                : String(l.body || '').trim()
+                                  ? 'Baixar PDF da carta VPS preenchida'
+                                  : 'Baixar PDF da carta VPS em branco para imprimir'
+                            }
                           >
-                            <FileText size={15} /> Abrir Carta
+                            <FileText size={15} /> {attachedPdf || String(l.body || '').trim() ? 'Abrir Carta' : 'Baixar em branco'}
                           </button>
                         )}
                         <button type="button" className="button" onClick={() => onOpenLetter(l)}>
