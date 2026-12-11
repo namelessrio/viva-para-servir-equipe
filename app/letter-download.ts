@@ -89,6 +89,10 @@ function firstWord(s?: string): string {
   return String(s || '').trim().split(/\s+/)[0] || '';
 }
 
+function firstTwoNames(s?: string): string {
+  return String(s || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).join(' ') || 'Participante';
+}
+
 function headlineForVpsType(type?: string, sponsorRole = 'Padrinho'): string {
   const t = String(type || '').toLowerCase();
   if (t.includes('primeiro')) return 'Minha Primeira Carta';
@@ -180,6 +184,7 @@ export async function buildVpsLetterPdfBytes(
 
   const participantCode = person?.codeVps || person?.codeBr || 'VPS';
   const participantName = person?.name || 'Participante';
+  const participantTwoNames = firstTwoNames(participantName);
   const sponsorName = sponsor?.name || 'Padrinho / Madrinha';
   const sponsorFirst = firstWord(sponsor?.name);
   const sponsorIsFem =
@@ -240,8 +245,8 @@ export async function buildVpsLetterPdfBytes(
 
   const page1CardTop = H - 188;
   const page1CardBottom = 172;
-  const page1FirstLineY = page1CardTop - 52;
-  const page1Lines = Math.floor((page1FirstLineY - (page1CardBottom + 28)) / lineSpacing) + 1;
+  const page1FirstLineY = page1CardTop - 28;
+  const page1Lines = Math.floor((page1FirstLineY - (page1CardBottom + 32)) / lineSpacing) + 1;
 
   const extraLinesPerPage = 26;
   const overflowCount = Math.max(0, wrappedLines.length - page1Lines);
@@ -438,18 +443,7 @@ export async function buildVpsLetterPdfBytes(
     color: purpleMain,
   });
 
-  const greeting = sponsorFirst
-    ? `Olá, ${sponsorIsFem ? 'querida madrinha' : 'querido padrinho'} ${sponsorFirst}!`
-    : 'Olá, querido(a) padrinho / madrinha,';
-  page.drawText(safeWinAnsi(greeting), {
-    x: cardX + 22,
-    y: page1CardTop - 28,
-    size: 12,
-    font: serifItalic,
-    color: purpleDeep,
-  });
-
-  // Soft writing lines + body text
+  // Soft writing lines + body text (starts freely from line 1, no preset greeting)
   for (let i = 0; i < page1Lines; i++) {
     const ly = page1FirstLineY - i * lineSpacing;
     page.drawLine({
@@ -471,7 +465,7 @@ export async function buildVpsLetterPdfBytes(
 
   if (textPageCount === 1) {
     const sigText = bodyText
-      ? `Com carinho, ${participantName}`
+      ? `Com carinho, ${participantTwoNames}`
       : 'Com carinho, ___________________________________________';
     page.drawText(safeWinAnsi(sigText), {
       x: cardX + 22,
@@ -597,7 +591,7 @@ export async function buildVpsLetterPdfBytes(
       cursor += 1;
     }
     if (pNum === textPageCount) {
-      p2.drawText(safeWinAnsi(`Com carinho, ${participantName}`), {
+      p2.drawText(safeWinAnsi(`Com carinho, ${participantTwoNames}`), {
         x: cardX + 22,
         y: cBottom + 14,
         size: 10.5,
