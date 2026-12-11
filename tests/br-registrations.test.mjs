@@ -440,3 +440,131 @@ test('evaluateBrCompleteness marks registrations with PPI + final step as Comple
   assert.equal(br.evaluateBrCompleteness({ ...partialReg, formCompleted: true }, '2026-12-10').isComplete, true);
   assert.equal(br.evaluateBrCompleteness({ ...completeReg, formCompleted: false }, '2026-12-10').isComplete, false);
 });
+
+test('buildPpiHouseholdRows always orders Row 1 = Candidate ("Candidato"), Row 2 = Mother ("Mãe"), Row 3+ = other members', () => {
+  const reg = {
+    codeBr: 'BR066500379',
+    name: 'Gabriel Barbosa Silva',
+    birth: '2021-10-12',
+    motherName: 'Janiely Maria Barbosa',
+    motherBirth: '1994-10-02',
+    guardianIsMother: 'Sim',
+    fatherName: 'Marivaldo Barbosa Silva',
+    // Shuffled + legacy label "Criança inscrita" + duplicate guardian row
+    household: [
+      { source: 'father', name: 'Marivaldo Barbosa Silva', age: '35', relationship: 'Pai' },
+      { source: 'guardian', name: 'Janiely Maria Barbosa', birth: '1994-10-02', relationship: 'Mãe' },
+      { source: 'manual', name: 'Pedro Barbosa Silva', age: '8', relationship: 'Irmão' },
+      { source: 'child', name: 'Gabriel Barbosa Silva', birth: '2021-10-12', relationship: 'Criança inscrita' },
+    ],
+  };
+  const rows = br.buildPpiHouseholdRows(reg, '2026-12-11');
+  assert.equal(rows.length, 4);
+  assert.equal(rows[0].name, 'Gabriel Barbosa Silva');
+  assert.equal(rows[0].age, 5);
+  assert.equal(rows[0].relationship, 'Candidato');
+  assert.equal(rows[1].name, 'Janiely Maria Barbosa');
+  assert.equal(rows[1].age, 32);
+  assert.equal(rows[1].relationship, 'Mãe');
+  assert.equal(rows[2].name, 'Marivaldo Barbosa Silva');
+  assert.equal(rows[2].relationship, 'Pai');
+  assert.equal(rows[3].name, 'Pedro Barbosa Silva');
+  assert.equal(rows[3].relationship, 'Irmão');
+});
+
+test('findMatchingFamilyRecords + applySharedFamilyData shares family nucleus by guardian Name + CPF without overwriting child-specific fields', () => {
+  const existingSibling = {
+    id: 'reg-sib-1',
+    codeBr: 'BR066500369',
+    name: 'Matteo Lohan Silva de Melo',
+    birth: '2024-05-05',
+    sex: 'Masculino',
+    street: 'Rua São José, Centro',
+    addressNumber: '99',
+    city: 'Canapi',
+    state: 'Alagoas',
+    zip: '57530-000',
+    guardianIsMother: 'Sim',
+    motherName: 'Maria Cicera da Silva',
+    motherBirth: '1989-04-10',
+    motherPhone: '82981630559',
+    motherCpf: '093.739.304-51',
+    guardianName: 'Maria Cicera da Silva',
+    guardianBirth: '1989-04-10',
+    guardianPhone: '82981630559',
+    guardianCpf: '093.739.304-51',
+    guardianRg: '63.447.855-2',
+    fatherName: 'Flávio Barbosa de Melo',
+    governmentBenefitName: 'Bolsa Família',
+    governmentBenefitAmount: '1037',
+    householdNetIncome: '1037',
+    housingOwnership: 'Própria',
+    housingQuality: 'Regular',
+    schoolName: 'Creche Casulo Menino Jesus',
+    ppiAnswers: { '1': 'B', '2': 'A', '3': 'B', '4': 'A', '5': 'A', '6': 'A', '7': 'C', '8': 'B', '9': 'A', '10': 'B' },
+    household: [
+      { source: 'child', name: 'Matteo Lohan Silva de Melo', age: '2', relationship: 'Candidato', codeBr: 'BR066500369' },
+      { source: 'mother', name: 'Maria Cicera da Silva', age: '37', relationship: 'Mãe' },
+      { source: 'father', name: 'Flávio Barbosa de Melo', age: '43', relationship: 'Pai' },
+    ],
+  };
+
+  // New sibling with SAME guardian Name + CPF (formatted differently)
+  const newSisterDraft = {
+    ...br.BR_DEFAULTS,
+    codeBr: 'BR066500380',
+    name: 'Maite Sofia Silva de Melo',
+    birth: '2020-03-15',
+    sex: 'Feminino',
+    schoolName: 'Escola Municipal Canapi',
+    guardianIsMother: 'Sim',
+    motherName: 'Maria Cicera da Silva',
+    motherCpf: '09373930451',
+    guardianName: 'Maria Cicera da Silva',
+    guardianCpf: '09373930451',
+    household: [
+      { source: 'child', name: 'Maite Sofia Silva de Melo', birth: '2020-03-15', relationship: 'Candidato', codeBr: 'BR066500380' },
+    ],
+    ppiAnswers: {},
+  };
+
+  const matches = br.findMatchingFamilyRecords(newSisterDraft, [existingSibling], []);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].code, 'BR066500369');
+
+  const { next, appliedFields } = br.applySharedFamilyData(newSisterDraft, matches[0], '2026-12-11');
+  assert.ok(appliedFields.length >= 10);
+  // Shared family data copied
+  assert.equal(next.street, 'Rua São José, Centro');
+  assert.equal(next.addressNumber, '99');
+  assert.equal(next.guardianPhone, '82981630559');
+  assert.equal(next.guardianRg, '63.447.855-2');
+  assert.equal(next.fatherName, 'Flávio Barbosa de Melo');
+  assert.equal(next.governmentBenefitAmount, '1037');
+  assert.equal(next.housingOwnership, 'Própria');
+  assert.equal(next.otherProjectChildren, 'Sim');
+  assert.equal(next.ppiAnswers['7'], 'C');
+  // Sibling added into household as Irmão, while candidate stays Maite
+  const ppiRows = br.buildPpiHouseholdRows(next, '2026-12-11');
+  assert.equal(ppiRows[0].name, 'Maite Sofia Silva de Melo');
+  assert.equal(ppiRows[0].relationship, 'Candidato');
+  assert.equal(ppiRows[1].name, 'Maria Cicera da Silva');
+  assert.equal(ppiRows[1].relationship, 'Mãe');
+  assert.ok(ppiRows.some((m) => m.name === 'Matteo Lohan Silva de Melo' && m.relationship === 'Irmão'));
+  // Child-specific fields NEVER overwritten!
+  assert.equal(next.name, 'Maite Sofia Silva de Melo');
+  assert.equal(next.birth, '2020-03-15');
+  assert.equal(next.sex, 'Feminino');
+  assert.equal(next.schoolName, 'Escola Municipal Canapi');
+  assert.equal(next.codeBr, 'BR066500380');
+
+  // Different CPF or different guardian name does NOT match
+  assert.equal(
+    br.findMatchingFamilyRecords({ ...newSisterDraft, guardianCpf: '111.222.333-44' }, [existingSibling], []).length,
+    0
+  );
+  assert.equal(
+    br.findMatchingFamilyRecords({ ...newSisterDraft, guardianName: 'Outra Pessoa', motherName: 'Outra Pessoa' }, [existingSibling], []).length,
+    0
+  );
+});

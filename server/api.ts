@@ -9,8 +9,8 @@ import {runtimeEnv as env} from './runtime-env';
 import {readSessionFromRequest,hashPassword} from './auth';
 import {can,isDirector,ownPerson,personView,formatKimono,projectState,profiles,validDay,canTransition,letterStage,validateReplacement,csvCell,monday,age,type Actor} from './policy';
 import {demonstration} from './demo';
-import {BR_DEFAULTS,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,nextBrCode,nextVpsCode,normalizeSex} from './br-registrations';
-import {healthStageLabel,isHealthCompletedStatus,nextVpsLetterCode,normalizeHealthStatus,normalizeVpsLetterType,resolveHealthStage} from './vps-letters';
+import {BR_DEFAULTS,applySharedFamilyData,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,findMatchingFamilyRecords,nextBrCode,nextVpsCode,normalizeSex} from './br-registrations';
+import {healthStageLabel,isHealthCompletedStatus,nextVpsLetterCode,normalizeHealthStatus,normalizeVpsLetterType,planVpsLetterRenumbering,replaceLetterCodeText,resolveHealthStage} from './vps-letters';
 import {buildVpsLetterEmail,emailProviderStatusAsync,sendExternalEmail} from './vps-email';
 import {canUseMailbox} from './mailbox';
 const db=()=>env.DB!;
@@ -75,7 +75,7 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
   if(kind==='attendance'){if(cancelledDay(b.day,b.classId,await rows('noProject')))fail('Não houve atividade nesta data. Corrija o calendário antes de lançar frequência.');if(!validDay(b.day)||b.day>today())fail('Use uma data válida até hoje.');if(!['P','F','JF'].includes(b.status))fail('Marcação inválida.');const g=await get('classes',b.classId);if(!g||!p.classIds?.includes(g.id)||u.role==='professor'&&!u.groups.includes(g.id))fail('Turma ou vínculo não autorizado.',403);b.slot=Number(b.slot||1);if(![1,2].includes(b.slot)||g.type!=='lar'&&b.slot!==1)fail('Atendimento inválido.');b.reason=str(b.reason,1000);if(b.status==='JF'&&b.reason.length<3)fail('Informe a justificativa da falta.');if(!previous)b.originalStatus=b.status;else b.originalStatus=previous.originalStatus||previous.status;b.actor=u.id;delete b.autoCompensated;delete b.autoSourceId}
   if(kind==='gifts'){b.giftCode=required(b.giftCode,'o código do presente',80);if((await rows('gifts',true)).some(x=>x.id!==b.id&&x.giftCode===b.giftCode))fail('Código de presente já cadastrado.');b.description=str(b.description,3000);b.pending=str(b.pending,3000);b.status=required(b.status,'a situação',100);if(b.due&&!validDay(b.due))fail('Prazo inválido.');if(b.day&&!validDay(b.day))fail('Data inválida.')}
   if(kind==='letters'){
-   const allLetters=await rows('letters',true);
+   const allLetters=await rows('letters');
    if(!['VPS','BR'].includes(b.program))fail('Selecione VPS ou BR para a carta.');if(!(p.programs?.includes(b.program)||(b.program==='BR'&&p.programs?.includes('Sobrevivência'))))fail('O participante não pertence ao programa da carta.');
    b.type=b.program==='VPS'?normalizeVpsLetterType(b.type||'Carta de Relacionamento'):required(b.type||'Carta Programada','o tipo de carta',200);
    if(b.program==='VPS'&&!str(b.letterCode,100)){b.letterCode=nextVpsLetterCode(p,b.type,allLetters,b.id);}
@@ -372,7 +372,23 @@ export async function handle(req:Request){try{
   const at=stamp();
   const next={...BR_DEFAULTS,...old,...input,id:old?.id||id(),codeBr,status:old?.status||'pré-cadastro',codeLocked:locked,createdAt:old?.createdAt||at,updatedAt:at,updatedBy:u.id,completedBy:str(input.completedBy??old?.completedBy??u.name,150),completedOn:str(input.completedOn??old?.completedOn??today(),10)};
   delete next.derived;
-  return json({ok:true,record:await write(u,'brRegistrations',next,old,old?'atualizar inscrição BR':'criar inscrição BR')});
+  const saved=await write(u,'brRegistrations',next,old,old?'atualizar inscrição BR':'criar inscrição BR');
+  const syncedSiblings:Array<{id:string;codeBr:string;name:string}>=[];
+  if(b.syncFamily!==false&&!saved.isTest){
+   const activeRegs=allRegs.filter(r=>!r.archived&&!r.isTest&&r.id!==saved.id);
+   const sibMatches=findMatchingFamilyRecords(saved,activeRegs,[]);
+   for(const sib of sibMatches){
+    if(sib.sourceKind!=='br')continue;
+    const merged=applySharedFamilyData(sib.record,{sourceKind:'br',id:saved.id,code:saved.codeBr||'',name:saved.name||'',record:saved},today(),{overwrite:true});
+    if(merged.appliedFields.length>0){
+     const updatedSib:any={...merged.next,updatedAt:at,updatedBy:u.id};
+     delete updatedSib.derived;
+     await write(u,'brRegistrations',updatedSib,sib.record,`sincronizar núcleo familiar a partir de ${saved.codeBr||saved.name}`);
+     syncedSiblings.push({id:sib.record.id,codeBr:sib.record.codeBr||'',name:sib.record.name||''});
+    }
+   }
+  }
+  return json({ok:true,record:saved,syncedSiblings});
  }
  if(b.action==='activateBrRegistration'){
   if(!(isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id)))fail('Somente direção ou gestão pode ativar inscrições BR.',403);
@@ -529,6 +545,67 @@ export async function handle(req:Request){try{
   };
   const updated=await write(u,'letters',nextLetter,letter,'enviar carta VPS por e-mail');
   return json({ok:true,sentTo:toEmail,provider:sendRes.provider,messageId:sendRes.messageId,savedFileId:savedFileId||undefined,record:updated});
+ }
+ if(b.action==='deleteVpsLetters'){
+  if(!can(u,'save','letters')||u.role==='professor')fail('Somente direção, gestão ou acompanhamento pode excluir cartas VPS.',403);
+  const rawIds=Array.isArray(b.ids)?b.ids:(b.id?[b.id]:[]);
+  const targetIds=[...new Set(rawIds.map((x:any)=>str(x,100)).filter(Boolean))];
+  if(!targetIds.length||targetIds.length>100)fail('Selecione de 1 a 100 cartas VPS para excluir.');
+  const activeLetters=await rows('letters');
+  const activePeople=await rows('people');
+  const peopleById=new Map<string,any>(activePeople.map((p:any)=>[p.id,p]));
+  const targets=targetIds.map(tid=>activeLetters.find((l:any)=>l.id===tid)).filter(Boolean) as any[];
+  if(targets.length!==targetIds.length)fail('Uma ou mais cartas selecionadas não foram encontradas.',404);
+  if(targets.some((l:any)=>String(l.program||'').toUpperCase()!=='VPS'))fail('A exclusão com renumeração automática é exclusiva de cartas do programa VPS.',400);
+  const renumberPlan=planVpsLetterRenumbering(targets,activeLetters,peopleById);
+  const at=stamp();
+  const stmts:any[]=[];
+  const storageKeysToDelete:string[]=[];
+  for(const del of targets){
+   const delFiles=(await db().prepare("SELECT id,storage_key FROM vps2_files WHERE kind='letters' AND record_id=?").bind(del.id).all()).results as any[];
+   for(const f of delFiles)if(f.storage_key)storageKeysToDelete.push(f.storage_key);
+   stmts.push(db().prepare("DELETE FROM vps2_files WHERE kind='letters' AND record_id=?").bind(del.id));
+   stmts.push(db().prepare("DELETE FROM vps2_entities WHERE id=? AND kind='letters'").bind('letters:'+del.id));
+   stmts.push(auditStatement(u,'excluir carta VPS','letters',del.id,del,{deletedCode:del.letterCode||del.code||'',program:'VPS'},false));
+  }
+  const allRequests=await rows('requests');
+  for(const ch of renumberPlan){
+   const updatedLetter:any={...ch.letter,letterCode:ch.newCode,updatedAt:at,updatedBy:u.id};
+   if(updatedLetter.code&&String(updatedLetter.code).toUpperCase()===ch.oldCode.toUpperCase())updatedLetter.code=ch.newCode;
+   if(updatedLetter.legacyFields&&typeof updatedLetter.legacyFields==='object'){
+    const lf:Record<string,any>={...updatedLetter.legacyFields};
+    for(const [k,v] of Object.entries(lf)){
+     if(typeof v==='string'&&v.toUpperCase().includes(ch.oldCode.toUpperCase()))lf[k]=replaceLetterCodeText(v,ch.oldCode,ch.newCode);
+    }
+    updatedLetter.legacyFields=lf;
+   }
+   delete updatedLetter.version;delete updatedLetter.archived;
+   stmts.push(db().prepare("UPDATE vps2_entities SET data=?,version=version+1,updated=? WHERE id=? AND kind='letters'").bind(JSON.stringify(updatedLetter),at,'letters:'+ch.letter.id));
+   const sibFiles=(await db().prepare("SELECT id,name FROM vps2_files WHERE kind='letters' AND record_id=?").bind(ch.letter.id).all()).results as any[];
+   for(const sf of sibFiles){
+    const nextName=replaceLetterCodeText(sf.name||'',ch.oldCode,ch.newCode);
+    if(nextName!==sf.name){
+     stmts.push(db().prepare('UPDATE vps2_files SET name=? WHERE id=?').bind(nextName,sf.id));
+    }
+   }
+   for(const reqRow of allRequests.filter((r:any)=>r.kind==='letters'&&r.recordId===ch.letter.id&&typeof r.label==='string'&&r.label.toUpperCase().includes(ch.oldCode.toUpperCase()))){
+    const nextReq={...reqRow,label:replaceLetterCodeText(reqRow.label,ch.oldCode,ch.newCode)};
+    delete nextReq.version;delete nextReq.archived;
+    stmts.push(db().prepare("UPDATE vps2_entities SET data=?,version=version+1,updated=? WHERE id=? AND kind='requests'").bind(JSON.stringify(nextReq),at,'requests:'+reqRow.id));
+   }
+   stmts.push(auditStatement(u,'renumerar carta VPS','letters',ch.letter.id,{letterCode:ch.oldCode},{letterCode:ch.newCode},false));
+  }
+  await db().batch(stmts);
+  if(env.BUCKET&&storageKeysToDelete.length){
+   for(const sk of storageKeysToDelete){
+    try{await env.BUCKET.delete(sk);}catch{}
+   }
+  }
+  return json({
+   ok:true,
+   deleted:targets.map((t:any)=>({id:t.id,letterCode:t.letterCode||t.code||''})),
+   renumbered:renumberPlan.map(c=>({id:c.letter.id,oldCode:c.oldCode,newCode:c.newCode})),
+  });
  }
  fail('Ação não encontrada.',404);
  }catch(e:any){return json({error:e.message||'Não foi possível concluir.',...e.partial},e.status||400)}}

@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Download, FileText, Image as ImageIcon, Mail, Paperclip, Save, Send, Upload, X } from 'lucide-react';
+import { Check, Download, FileText, Image as ImageIcon, Mail, Paperclip, Save, Send, Trash2, Upload, X } from 'lucide-react';
 import { buildVpsLetterPdfBytes, type VpsPdfPhotoAttachment } from './letter-download';
 import { download } from './spreadsheets';
 import { buildVpsLetterEmail } from '../server/vps-email-templates';
@@ -33,6 +33,7 @@ export default function VpsLetterEmailModal({
   onOpenMailbox,
   onSaveDraft,
   onSend,
+  onDelete,
   onClose,
 }: {
   letter: Row;
@@ -47,6 +48,7 @@ export default function VpsLetterEmailModal({
   onOpenMailbox?: () => void;
   onSaveDraft: (patch: Row) => Promise<any>;
   onSend: (payload: Row) => Promise<any>;
+  onDelete?: (letter: Row) => Promise<void>;
   onClose: () => void;
 }) {
   const linkedSponsor = useMemo(
@@ -566,6 +568,19 @@ export default function VpsLetterEmailModal({
           )}
 
           <div className="modal-actions" style={{ marginTop: 14 }}>
+            {onDelete && (
+              <button
+                type="button"
+                className="button danger"
+                disabled={sending || savingDraft || busy}
+                style={{ marginRight: 'auto' }}
+                onClick={async () => {
+                  await onDelete(letter);
+                }}
+              >
+                <Trash2 size={15} /> Excluir carta
+              </button>
+            )}
             <button type="button" className="button" disabled={sending || savingDraft || busy} onClick={onClose}>
               Fechar (deixar em Correspondências)
             </button>

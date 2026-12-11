@@ -1,7 +1,7 @@
 import {
   DEFAULT_MINIMUM_WAGE,
+  buildPpiHouseholdRows,
   computeBrDerived,
-  resolveHouseholdMembers,
 } from '../server/br-registrations';
 import { download } from './spreadsheets';
 
@@ -463,7 +463,7 @@ export async function buildOfficialBrPacketBytes(
 
   const d = computeBrDerived(reg, today);
   const g = guardianOf(reg);
-  const members = resolveHouseholdMembers(reg, today);
+  const members = buildPpiHouseholdRows(reg, today);
   const beneficiaryName = cleanText(reg.name || '');
   const bParts = splitName(beneficiaryName);
   const gParts = splitName(g.name);
@@ -1036,7 +1036,10 @@ export async function buildOfficialBrPacketBytes(
     members.slice(0, 8).forEach((m, i) => {
       const y = 450.8 - i * 21.6;
       drawFit(p, cleanText(m.name || '').toUpperCase(), 45.5, y, 184, font, 7.5, rgb);
-      const relLabel = norm(m.relationship).includes('crianca inscrita') ? 'BENEFICIÁRIO' : cleanText(m.relationship || '').toUpperCase();
+      const relLabel =
+        norm(m.relationship).includes('crianca inscrita') || norm(m.relationship) === 'candidato' || norm(m.relationship) === 'candidata'
+          ? 'BENEFICIÁRIO'
+          : cleanText(m.relationship || '').toUpperCase();
       drawFit(p, relLabel, 243.5, y, 36, font, 6.4, rgb, 3.8);
       const mSuffix = extractCodeSuffix(m.codeBr);
       if (mSuffix) drawFit(p, mSuffix, 288.0, y, 60, font, 7.6, rgb);

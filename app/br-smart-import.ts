@@ -734,8 +734,8 @@ export function applySlotExtractionToForm(
     if (b.sus) { next.sus = b.sus; applied.push('Cartão SUS'); }
     if (b.name) {
       upsertHousehold(
-        (m) => m.source === 'child' || /crian[cç]a inscrita|benefici/i.test(m.relationship || ''),
-        { source: 'child', name: b.name, birth: b.birth || next.birth || '', age: '', relationship: 'Criança inscrita', role: '', codeBr: next.codeBr || '', isCaregiver: false },
+        (m) => m.source === 'child' || /crian[cç]a inscrita|benefici|candidat/i.test(m.relationship || ''),
+        { source: 'child', name: b.name, birth: b.birth || next.birth || '', age: '', relationship: 'Candidato', role: '', codeBr: next.codeBr || '', isCaregiver: false },
         true
       );
     }
@@ -941,7 +941,7 @@ export function extractFromText(text: string, sourceLabel = 'Texto / Documento')
           : incoming.role === 'father'
             ? 'Pai'
             : incoming.role === 'beneficiary'
-              ? 'Criança inscrita'
+              ? 'Candidato'
               : ''),
     };
     people.push(created);
@@ -1228,7 +1228,7 @@ export function applySmartImportToForm(
       if (p.sex) { next.sex = p.sex; applied.push('Gênero'); }
       if (p.name) {
         const idx = next.household.findIndex((m: any) => m.source === 'child');
-        const entry = { source: 'child', name: p.name, birth: p.birth || next.birth || '', age: p.birth ? String(age(p.birth, today) ?? '') : '', relationship: 'Criança inscrita', role: '', codeBr: next.codeBr || '', isCaregiver: false };
+        const entry = { source: 'child', name: p.name, birth: p.birth || next.birth || '', age: p.birth ? String(age(p.birth, today) ?? '') : '', relationship: 'Candidato', role: '', codeBr: next.codeBr || '', isCaregiver: false };
         if (idx >= 0) next.household[idx] = { ...next.household[idx], ...entry };
         else next.household.unshift(entry);
       }

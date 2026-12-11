@@ -10,10 +10,13 @@ import {
   MailPlus,
   MessageCircle,
   Search,
+  Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
 import { letterStage } from '../server/policy';
+import { planVpsLetterRenumbering } from '../server/vps-letters';
 import { teacherColor } from '../server/schedule-view';
 import { formatAttendanceShiftsBlock, getNextAttendanceShifts } from '../server/attendance-shifts';
 import { download, xlsx } from './spreadsheets';
@@ -75,6 +78,7 @@ export default function LettersPanel({
   onOpenLetterPdf,
   onNewVpsLetter,
   onEditSendVpsLetter,
+  onDeleteVpsLetters,
   onImport,
   onBatchImportPdfs,
   onChangeStage,
@@ -99,6 +103,7 @@ export default function LettersPanel({
   onOpenLetterPdf: (l: Row, attachedFile: Row | null) => Promise<void>;
   onNewVpsLetter?: () => void;
   onEditSendVpsLetter?: (l: Row) => void;
+  onDeleteVpsLetters?: (ids: string[]) => Promise<void>;
   onImport: () => void;
   onBatchImportPdfs: (files: File[], onProgress: (done: number, total: number) => void) => Promise<BatchPdfSummary>;
   onChangeStage: (l: Row, next: LetterStage) => Promise<void>;
@@ -112,6 +117,7 @@ export default function LettersPanel({
   const [bulkTarget, setBulkTarget] = useState<LetterStage>('conferida');
   const [batchProgress, setBatchProgress] = useState<{ done: number; total: number } | null>(null);
   const [batchSummary, setBatchSummary] = useState<BatchPdfSummary | null>(null);
+  const [deleteVpsIds, setDeleteVpsIds] = useState<string[] | null>(null);
 
   const people: Row[] = state.people || [];
   const classes: Row[] = state.classes || [];
@@ -555,6 +561,27 @@ export default function LettersPanel({
                 >
                   <Check size={16} /> Aplicar a todas ({selectedIds.length})
                 </button>
+                {onDeleteVpsLetters &&
+                  !teacher &&
+                  state.permissions?.letters?.save &&
+                  (() => {
+                    const vpsSelectedIds = selectedIds.filter((sid) => {
+                      const found = activeLetters.find((x: Row) => x.id === sid);
+                      return found && String(found.program || '').toUpperCase() === 'VPS';
+                    });
+                    if (!vpsSelectedIds.length) return null;
+                    return (
+                      <button
+                        type="button"
+                        className="button danger"
+                        disabled={busy}
+                        onClick={() => setDeleteVpsIds(vpsSelectedIds)}
+                        title="Excluir as cartas VPS selecionadas e renumerar automaticamente os códigos das demais"
+                      >
+                        <Trash2 size={15} /> Excluir VPS ({vpsSelectedIds.length})
+                      </button>
+                    );
+                  })()}
               </div>
             )}
           </div>
@@ -723,6 +750,17 @@ export default function LettersPanel({
                         >
                           <MessageCircle size={15} /> WhatsApp
                         </button>
+                        {l.program === 'VPS' && !teacher && state.permissions?.letters?.save && onDeleteVpsLetters && (
+                          <button
+                            type="button"
+                            className="button danger"
+                            disabled={busy}
+                            onClick={() => setDeleteVpsIds([l.id])}
+                            title="Excluir carta VPS e renumerar automaticamente as demais cartas do mesmo tipo deste participante"
+                          >
+                            <Trash2 size={15} /> Excluir
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -733,6 +771,89 @@ export default function LettersPanel({
           {!filteredLetters.length && <p className="empty">Nenhuma correspondência encontrada neste filtro.</p>}
         </div>
       </section>
+
+      {deleteVpsIds && deleteVpsIds.length > 0 && onDeleteVpsLetters && (() => {
+        const targets = deleteVpsIds
+          .map((did) => activeLetters.find((x: Row) => x.id === did))
+          .filter(Boolean) as Row[];
+        const renumberPreview = planVpsLetterRenumbering(targets, activeLetters, peopleById);
+        return (
+          <div className="scrim" onClick={() => !busy && setDeleteVpsIds(null)}>
+            <section
+              role="dialog"
+              aria-modal="true"
+              aria-label="Confirmar exclusão de carta VPS"
+              className="dialog"
+              style={{ maxWidth: 540 }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <header>
+                <div>
+                  <small>CORRESPONDÊNCIAS · PROGRAMA VPS</small>
+                  <h2>
+                    {targets.length === 1
+                      ? `Excluir carta ${targets[0].letterCode}?`
+                      : `Excluir ${targets.length} cartas VPS?`}
+                  </h2>
+                </div>
+                <button type="button" className="icon-btn" aria-label="Fechar" onClick={() => !busy && setDeleteVpsIds(null)}>
+                  <X size={20} />
+                </button>
+              </header>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <p>
+                  {targets.length === 1 ? (
+                    <>
+                      A carta <strong>{targets[0].letterCode}</strong> ({personOf(targets[0]).name} · {targets[0].type}) e seus anexos serão excluídos permanentemente.
+                    </>
+                  ) : (
+                    <>
+                      As <strong>{targets.length}</strong> cartas VPS selecionadas ({targets.map((t) => t.letterCode).join(', ')}) e seus anexos serão excluídas permanentemente.
+                    </>
+                  )}
+                </p>
+                {renumberPreview.length > 0 ? (
+                  <div className="notice" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+                    <strong>Renumeração automática dos códigos ({renumberPreview.length}):</strong>
+                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
+                      {renumberPreview.map((ch) => (
+                        <li key={ch.letter.id}>
+                          <strong>{ch.oldCode}</strong> → <strong>{ch.newCode}</strong> ({personOf(ch.letter).name})
+                        </li>
+                      ))}
+                    </ul>
+                    <small>
+                      Os arquivos anexados, PDFs e referências dessas cartas também passarão a usar o novo código automaticamente.
+                    </small>
+                  </div>
+                ) : (
+                  <p className="muted" style={{ fontSize: 13 }}>
+                    Nenhuma outra carta precisa ser renumerada. A próxima carta criada desse tipo retomará a numeração sequencial.
+                  </p>
+                )}
+              </div>
+              <div className="modal-actions" style={{ marginTop: 16 }}>
+                <button type="button" className="button" disabled={busy} onClick={() => setDeleteVpsIds(null)}>
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  className="button danger"
+                  disabled={busy}
+                  onClick={async () => {
+                    const idsToDelete = [...deleteVpsIds];
+                    await onDeleteVpsLetters(idsToDelete);
+                    setSelectedIds((prev) => prev.filter((x) => !idsToDelete.includes(x)));
+                    setDeleteVpsIds(null);
+                  }}
+                >
+                  <Trash2 size={15} /> {busy ? 'Excluindo…' : 'Confirmar exclusão'}
+                </button>
+              </div>
+            </section>
+          </div>
+        );
+      })()}
     </>
   );
 }

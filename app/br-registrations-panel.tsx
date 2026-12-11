@@ -19,6 +19,7 @@ import {
   Sparkles,
   Check,
   ChevronLeft,
+  Users,
 } from 'lucide-react';
 import { age } from '../server/policy';
 import { formatAttendanceShiftsBlock, getNextAttendanceShifts } from '../server/attendance-shifts';
@@ -48,8 +49,11 @@ import {
   BR_VOCATIONAL_OPTIONS,
   DEFAULT_MINIMUM_WAGE,
   PPI_QUESTIONS,
+  applySharedFamilyData,
+  buildPpiHouseholdRows,
   computeBrDerived,
   evaluateBrCompleteness,
+  findMatchingFamilyRecords,
   inferPpiFromForm,
   normalizeBenefitName,
   resolveHouseholdMembers,
@@ -225,11 +229,26 @@ export default function BrRegistrationsPanel({
   const [pasteText, setPasteText] = useState('');
   const [importBundle, setImportBundle] = useState<SmartImportBundle | null>(null);
   const [importFeedback, setImportFeedback] = useState('');
+  const [syncFamilyOnSave, setSyncFamilyOnSave] = useState(true);
+  const autoFilledFamilyKeyRef = useRef('');
 
   function resetImportState() {
     setPasteText('');
     setImportBundle(null);
     setImportFeedback('');
+    setSyncFamilyOnSave(true);
+    autoFilledFamilyKeyRef.current = '';
+  }
+
+  function applyFamilyMatchIfFound(candidateDraft: Row, overwrite = false): {
+    next: Row;
+    matched: ReturnType<typeof findMatchingFamilyRecords>;
+    appliedFields: string[];
+  } {
+    const matched = findMatchingFamilyRecords(candidateDraft, rows, state.people || []);
+    if (!matched.length) return { next: candidateDraft, matched, appliedFields: [] };
+    const res = applySharedFamilyData(candidateDraft, matched[0], state.today, { overwrite });
+    return { next: res.next, matched, appliedFields: res.appliedFields };
   }
 
   function makeNewDraft() {
@@ -240,7 +259,7 @@ export default function BrRegistrationsPanel({
       codeBr: br.nextCodeBr,
       status: 'pré-cadastro',
       household: [
-        { source: 'child', name: '', birth: '', age: '', relationship: 'Criança inscrita', role: '', codeBr: br.nextCodeBr, isCaregiver: false },
+        { source: 'child', name: '', birth: '', age: '', relationship: 'Candidato', role: '', codeBr: br.nextCodeBr, isCaregiver: false },
         { source: 'guardian', name: '', birth: '', age: '', relationship: 'Mãe', role: 'Responsável principal', codeBr: '', isCaregiver: true },
       ],
       ppiAnswers: {},
@@ -323,13 +342,23 @@ export default function BrRegistrationsPanel({
   function openEdit(r: Row) {
     resetImportState();
     setFormTab('id');
-    setEditing({
+    const hydrated = {
       ...br.defaults,
       minimumWage: r.minimumWage || String(DEFAULT_MINIMUM_WAGE),
       ...r,
-      household: resolveHouseholdMembers(r, state.today),
+      household: buildPpiHouseholdRows(r, state.today),
       ppiAnswers: { ...(r.ppiAnswers || {}) },
-    });
+    };
+    const { next, matched, appliedFields } = applyFamilyMatchIfFound(hydrated, false);
+    if (matched.length) {
+      autoFilledFamilyKeyRef.current = `${matched[0].id}:${next.guardianCpf || next.motherCpf || ''}`;
+      if (appliedFields.length) {
+        setImportFeedback(
+          `Núcleo familiar encontrado (${matched[0].name} · ${matched[0].code}): ${appliedFields.length} campo(s) compartilhado(s) preenchido(s) automaticamente.`
+        );
+      }
+    }
+    setEditing(next);
   }
 
   function mergeBundles(existing: SmartImportBundle | null, incoming: SmartImportBundle): SmartImportBundle {
@@ -394,10 +423,19 @@ export default function BrRegistrationsPanel({
 
   function distributeBundle() {
     if (!editing || !importBundle) return;
-    const { next, appliedFields, missingCore } = applySmartImportToForm(editing, importBundle);
-    setEditing(next);
+    const { next: fromImport, appliedFields, missingCore } = applySmartImportToForm(editing, importBundle, state.today);
+    const fam = applyFamilyMatchIfFound(fromImport, false);
+    if (fam.matched.length) {
+      autoFilledFamilyKeyRef.current = `${fam.matched[0].id}:${fam.next.guardianCpf || fam.next.motherCpf || ''}`;
+    }
+    setEditing(fam.next);
+    const famNote =
+      fam.matched.length && fam.appliedFields.length
+        ? ` Núcleo familiar de ${fam.matched[0].name} (${fam.matched[0].code}) completou +${fam.appliedFields.length} campo(s) compartilhado(s)!`
+        : '';
     setImportFeedback(
       `Preenchidos automaticamente: ${appliedFields.length ? appliedFields.join(', ') : 'nenhum campo novo'}.` +
+        famNote +
         (missingCore.length ? ` Ainda falta conferir/preencher: ${missingCore.join(', ')}.` : ' Principais campos preenchidos!')
     );
     setFormTab('id');
@@ -415,14 +453,23 @@ export default function BrRegistrationsPanel({
       return null;
     }
     setImportBundle(parsed);
-    const { next, appliedFields, missingCore } = applySmartImportToForm(editing, parsed, state.today);
-    setEditing(next);
+    const { next: fromImport, appliedFields, missingCore } = applySmartImportToForm(editing, parsed, state.today);
+    const fam = applyFamilyMatchIfFound(fromImport, false);
+    if (fam.matched.length) {
+      autoFilledFamilyKeyRef.current = `${fam.matched[0].id}:${fam.next.guardianCpf || fam.next.motherCpf || ''}`;
+    }
+    setEditing(fam.next);
     setPasteText('');
+    const famNote =
+      fam.matched.length && fam.appliedFields.length
+        ? ` Núcleo familiar de ${fam.matched[0].name} (${fam.matched[0].code}) completou +${fam.appliedFields.length} campo(s) compartilhado(s)!`
+        : '';
     setImportFeedback(
       `Preenchidos automaticamente (${appliedFields.length}): ${appliedFields.join(', ')}.` +
+        famNote +
         (missingCore.length ? ` Confira/complete: ${missingCore.join(', ')}.` : ' Principais campos preenchidos!')
     );
-    return next;
+    return fam.next;
   }
 
   async function saveEditing(e?: React.FormEvent, closeAfter = false) {
@@ -434,11 +481,17 @@ export default function BrRegistrationsPanel({
       const parsed = extractFromText(pasteText, 'Texto guia');
       if (parsed.people.length || parsed.address.street || parsed.address.zip || parsed.address.city) {
         setImportBundle(parsed);
-        const { next, appliedFields } = applySmartImportToForm(editing, parsed, state.today);
-        baseEditing = next;
+        const { next: fromImport, appliedFields } = applySmartImportToForm(editing, parsed, state.today);
+        const fam = applyFamilyMatchIfFound(fromImport, false);
+        baseEditing = fam.next;
         setPasteText('');
-        if (appliedFields.length) {
-          setImportFeedback(`Texto guia distribuído automaticamente: ${appliedFields.join(', ')}.`);
+        if (appliedFields.length || fam.appliedFields.length) {
+          setImportFeedback(
+            `Texto guia distribuído automaticamente: ${appliedFields.join(', ')}.` +
+              (fam.matched.length && fam.appliedFields.length
+                ? ` Núcleo familiar de ${fam.matched[0].name} completou +${fam.appliedFields.length} campo(s).`
+                : '')
+          );
         }
       }
     }
@@ -446,7 +499,7 @@ export default function BrRegistrationsPanel({
     const mergedPpi = { ...inferPpiFromForm(baseEditing, state.today), ...(baseEditing.ppiAnswers || {}) };
     const payload = { ...baseEditing, ppiAnswers: mergedPpi };
     const r = await act(
-      { action: 'saveBrRegistration', data: payload },
+      { action: 'saveBrRegistration', data: payload, syncFamily: syncFamilyOnSave },
       closeAfter || !nextTab
         ? baseEditing.id
           ? 'Inscrição BR salva.'
@@ -454,6 +507,13 @@ export default function BrRegistrationsPanel({
         : `Etapa salva! Avançando para "${nextTab.label}".`
     );
     if (!r) return;
+    if (Array.isArray(r.syncedSiblings) && r.syncedSiblings.length > 0) {
+      setImportFeedback(
+        `Dados familiares compartilhados automaticamente com: ${r.syncedSiblings
+          .map((s: Row) => `${s.name || 'Irmão(ã)'} (${s.codeBr || 'BR'})`)
+          .join(', ')}.`
+      );
+    }
     if (closeAfter || !nextTab) {
       setEditing(null);
     } else {
@@ -462,7 +522,7 @@ export default function BrRegistrationsPanel({
         ...br.defaults,
         minimumWage: saved.minimumWage || String(DEFAULT_MINIMUM_WAGE),
         ...saved,
-        household: resolveHouseholdMembers(saved, state.today),
+        household: buildPpiHouseholdRows(saved, state.today),
         ppiAnswers: { ...(saved.ppiAnswers || mergedPpi) },
       });
       setFormTab(nextTab.id);
@@ -495,10 +555,12 @@ export default function BrRegistrationsPanel({
 
   const editDerived = editing ? computeBrDerived(editing, state.today) : null;
   const editCompleteness = editing ? evaluateBrCompleteness(editing, state.today) : null;
+  const familyMatches = editing ? findMatchingFamilyRecords(editing, rows, state.people || []) : [];
+
   const setField = (k: string, v: any) =>
     setEditing((prev) => {
       if (!prev) return prev;
-      const next: Row = { ...prev, [k]: v };
+      let next: Row = { ...prev, [k]: v };
       // Age rule: < 3 years => Apadrinhamento + Atendimento no Lar; >= 3 years => Apadrinhamento + Atendimento no Projeto; unborn => Intervenção de Sobrevivência + Atendimento no Lar
       if (k === 'unborn') {
         if (v) {
@@ -531,6 +593,9 @@ export default function BrRegistrationsPanel({
         if (k === 'motherBirth') next.guardianBirth = v;
         if (k === 'motherCpf') next.guardianCpf = v;
         if (k === 'motherPhone') next.guardianPhone = v;
+        if (k === 'guardianName' && !next.motherName) next.motherName = v;
+        if (k === 'guardianCpf' && !next.motherCpf) next.motherCpf = v;
+        if (k === 'guardianPhone' && !next.motherPhone) next.motherPhone = v;
       }
       // Keep linked household rows synced automatically when editing child/mother/father
       if (['name', 'birth', 'motherName', 'motherBirth', 'fatherName', 'fatherBirth'].includes(k) && Array.isArray(next.household)) {
@@ -546,6 +611,24 @@ export default function BrRegistrationsPanel({
           }
           return m;
         });
+      }
+      // Automatic family nucleus match: when guardian Name + 11-digit CPF match an existing registration/participant, auto-fill shared household fields!
+      if (['guardianName', 'guardianCpf', 'motherName', 'motherCpf', 'guardianIsMother'].includes(k)) {
+        const matched = findMatchingFamilyRecords(next, rows, state.people || []);
+        if (matched.length > 0) {
+          const matchKey = `${matched[0].id}:${String(next.guardianCpf || next.motherCpf || '').replace(/\D/g, '')}`;
+          if (autoFilledFamilyKeyRef.current !== matchKey) {
+            const res = applySharedFamilyData(next, matched[0], state.today, { overwrite: false });
+            autoFilledFamilyKeyRef.current = matchKey;
+            next = res.next;
+            if (res.appliedFields.length > 0) {
+              setImportFeedback(
+                `Núcleo familiar encontrado: mesmo responsável de ${res.matchedName} (${res.matchedCode}). ` +
+                  `Endereço, contatos, responsáveis, moradores, renda e PPI preenchidos automaticamente (${res.appliedFields.length} campo(s))!`
+              );
+            }
+          }
+        }
       }
       return next;
     });
@@ -689,6 +772,15 @@ export default function BrRegistrationsPanel({
                     <td>
                       <strong>{r.guardianName || r.motherName || '—'}</strong>
                       <small>{r.guardianPhone || r.motherPhone || 'Telefone não informado'}</small>
+                      {(() => {
+                        const sibs = findMatchingFamilyRecords(r, rows, state.people || []);
+                        if (!sibs.length) return null;
+                        return (
+                          <small style={{ color: 'var(--brand)', fontWeight: 600 }}>
+                            Mesmo núcleo: {sibs.map((x) => `${x.name.split(' ')[0]} (${x.code})`).join(', ')}
+                          </small>
+                        );
+                      })()}
                     </td>
                     <td>
                       <strong>PPI: {d.ppiScore !== null ? `${d.ppiScore} pts` : `${comp.ppiAnsweredCount}/10`}</strong>
@@ -992,6 +1084,50 @@ export default function BrRegistrationsPanel({
                 </div>
               )}
             </div>
+
+            {familyMatches.length > 0 && (
+              <div
+                className="notice"
+                style={{
+                  marginBottom: 12,
+                  flexDirection: 'column',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  borderColor: 'var(--brand)',
+                }}
+              >
+                <div style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Users size={16} />
+                    <strong>
+                      Núcleo familiar compartilhado ({familyMatches.map((m) => `${m.name} · ${m.code}`).join(', ')})
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      if (!editing) return;
+                      const res = applySharedFamilyData(editing, familyMatches[0], state.today, { overwrite: true });
+                      setEditing(res.next);
+                      setImportFeedback(
+                        `Dados compartilhados da família reaplicados a partir de ${res.matchedName} (${res.matchedCode}) — dados individuais da criança mantidos intactos.`
+                      );
+                    }}
+                  >
+                    Reaplicar dados da família
+                  </button>
+                </div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={syncFamilyOnSave}
+                    onChange={(e) => setSyncFamilyOnSave(e.target.checked)}
+                  />
+                  Ao salvar, sincronizar endereço, responsáveis, moradores, renda e PPI com os cadastros de irmãos deste mesmo responsável
+                </label>
+              </div>
+            )}
 
             {importFeedback && <p className="notice">{importFeedback}</p>}
 

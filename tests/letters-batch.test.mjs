@@ -181,3 +181,46 @@ test('styled xlsx generator embeds minimalist styles.xml, frozen headers, and he
   assert.ok(lettersText.includes('s="7" t="inlineStr"><is><t xml:space="preserve">Conferida</t>'));          // yellow
   assert.ok(lettersText.includes('s="4" t="inlineStr"><is><t xml:space="preserve">Enviada à Compassion</t>')); // blue
 });
+
+test('planVpsLetterRenumbering renumbers RL-02 -> RL-01 and RL-03 -> RL-02 when RL-01 is deleted without affecting other types or participants', async () => {
+  const vps = await loadTs('server/vps-letters.ts');
+  const peopleById = new Map([
+    ['p39', { id: 'p39', codeVps: 'VPS0665039' }],
+    ['p40', { id: 'p40', codeVps: 'VPS0665040' }],
+  ]);
+  const letters = [
+    { id: 'l-pc1', personId: 'p39', program: 'VPS', type: 'Carta de Primeiro Contato', letterCode: 'VPS0665039-PC-01' },
+    { id: 'l-rl1', personId: 'p39', program: 'VPS', type: 'Carta de Relacionamento', letterCode: 'VPS0665039-RL-01' },
+    { id: 'l-rl2', personId: 'p39', program: 'VPS', type: 'Carta de Relacionamento', letterCode: 'VPS0665039-RL-02' },
+    { id: 'l-rl3', personId: 'p39', program: 'VPS', type: 'Carta de Relacionamento', letterCode: 'VPS0665039-RL-03' },
+    { id: 'l-other', personId: 'p40', program: 'VPS', type: 'Carta de Relacionamento', letterCode: 'VPS0665040-RL-01' },
+  ];
+
+  // Delete RL-01 -> RL-02 becomes RL-01, RL-03 becomes RL-02
+  const plan1 = vps.planVpsLetterRenumbering([letters[1]], letters, peopleById);
+  assert.equal(plan1.length, 2);
+  assert.deepEqual(
+    plan1.map((c) => [c.letter.id, c.oldCode, c.newCode]),
+    [
+      ['l-rl2', 'VPS0665039-RL-02', 'VPS0665039-RL-01'],
+      ['l-rl3', 'VPS0665039-RL-03', 'VPS0665039-RL-02'],
+    ]
+  );
+
+  // Delete RL-02 -> RL-01 stays RL-01, RL-03 becomes RL-02
+  const plan2 = vps.planVpsLetterRenumbering([letters[2]], letters, peopleById);
+  assert.deepEqual(
+    plan2.map((c) => [c.letter.id, c.oldCode, c.newCode]),
+    [['l-rl3', 'VPS0665039-RL-03', 'VPS0665039-RL-02']]
+  );
+
+  // Delete RL-03 (last) -> no renumbering needed
+  const plan3 = vps.planVpsLetterRenumbering([letters[3]], letters, peopleById);
+  assert.equal(plan3.length, 0);
+
+  // Filename/reference helper updates attached filenames cleanly
+  assert.equal(
+    vps.replaceLetterCodeText('Carta_VPS0665039-RL-02.pdf', 'VPS0665039-RL-02', 'VPS0665039-RL-01'),
+    'Carta_VPS0665039-RL-01.pdf'
+  );
+});

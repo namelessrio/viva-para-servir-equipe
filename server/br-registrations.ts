@@ -419,7 +419,7 @@ function householdContainsChild(household: Array<Record<string, any>>, reg: Reco
     if (!m) return false;
     if (m.source === 'child') return true;
     const rel = norm(m.relationship);
-    if (rel.includes('crianca inscrita') || rel.includes('beneficiari')) return true;
+    if (rel.includes('crianca inscrita') || rel.includes('beneficiari') || rel === 'candidato' || rel === 'candidata') return true;
     if (childCode && norm(m.codeBr) === childCode) return true;
     if (childName && norm(m.name) === childName) return true;
     return false;
@@ -440,13 +440,18 @@ export function resolveHouseholdMembers(reg: Record<string, any>, today = new Da
       const name = String(m.name || reg.name || '').trim();
       const birth = String(m.birth || reg.birth || '').trim();
       if (!name && !birth) continue;
+      const rawRel = String(m.relationship || '').trim();
+      const relNorm = rawRel.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      const childRel = !rawRel || relNorm.includes('crianca inscrita') || relNorm === 'beneficiario' || relNorm === 'beneficiaria'
+        ? 'Candidato'
+        : rawRel;
       resolved.push({
         ...m,
         source: 'child',
-        name: name || 'Criança inscrita',
+        name: name || 'Candidato',
         birth,
         age: m.age !== '' && m.age !== undefined && m.age !== null ? m.age : birth ? (age(birth, today) ?? '') : '',
-        relationship: m.relationship || 'Criança inscrita',
+        relationship: childRel,
         codeBr: m.codeBr || reg.codeBr || '',
       });
       continue;
@@ -517,21 +522,21 @@ export function resolveEffectiveHouseholdCount(reg: Record<string, any>, today: 
   const household = resolveHouseholdMembers(reg, today);
   const unborn = isChildMarkedUnborn(reg, today);
   const hasChildInList = householdContainsChild(household, reg);
-  let count = household.length;
+  const ppiRows = buildPpiHouseholdRows(reg, today);
+  let count = ppiRows.length;
   let childCounted = false;
   let childAutoAdded = false;
   if (unborn) {
-    // Unborn child is NOT counted in residents
-    if (hasChildInList) {
-      count = Math.max(0, count - 1);
-    }
     childCounted = false;
   } else {
-    // Born child ALWAYS counts in residents
+    // Born child ALWAYS counts in residents (and is Row 1 in ppiRows)
     childCounted = true;
     if (!hasChildInList) {
-      count += 1;
       childAutoAdded = true;
+      // If child wasn't synthesized into ppiRows (e.g. neither name nor birth filled yet, though unborn=false)
+      if (!householdContainsChild(ppiRows, reg)) {
+        count += 1;
+      }
     }
   }
   return { household, count, unborn, childCounted, childAutoAdded };
@@ -1128,5 +1133,536 @@ export function evaluateBrCompleteness(
     completedTabs,
     tabIssues,
     ppiAnsweredCount,
+  };
+}
+
+function normKey(s: unknown): string {
+  return String(s ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+export function normalizeCpfDigits(s: unknown): string {
+  return String(s ?? '').replace(/\D/g, '');
+}
+
+/**
+ * Builds the deterministic family table for the PPI PDF Page 1:
+ *  1) Candidate child (when born): Name, Age, "Candidato"
+ *  2) Mother (when listed or living with the child): Name, Age, "Mãe"
+ *  3) All remaining household members added in the registration (father, siblings, etc.)
+ * Deduplicates entries so neither candidate nor mother ever appears twice.
+ */
+export function buildPpiHouseholdRows(
+  reg: Record<string, any>,
+  today = new Date().toISOString().slice(0, 10)
+): Array<Record<string, any>> {
+  const members = resolveHouseholdMembers(reg, today);
+  const unborn = isChildMarkedUnborn(reg, today);
+  const childNameNorm = normKey(reg.name);
+  const childCodeNorm = normKey(reg.codeBr);
+  const motherName = String(reg.motherName || '').trim();
+  const motherNameNorm = normKey(motherName);
+  const motherBirth = String(reg.motherBirth || '').trim();
+  const gIsMother = String(reg.guardianIsMother || 'Sim').toLowerCase() !== 'não';
+  const motherLivesNo = String(reg.motherLives || '').toLowerCase() === 'não' || String(reg.motherAlive || '').toLowerCase() === 'não';
+
+  const isChildRow = (m: Record<string, any>) => {
+    if (!m) return false;
+    if (String(m.source || '').toLowerCase() === 'child') return true;
+    const rel = normKey(m.relationship);
+    if (rel === 'candidato' || rel === 'candidata' || rel.includes('crianca inscrita') || rel === 'beneficiario' || rel === 'beneficiaria') return true;
+    if (childCodeNorm && normKey(m.codeBr) === childCodeNorm) return true;
+    if (childNameNorm && normKey(m.name) === childNameNorm) return true;
+    return false;
+  };
+
+  const isMotherRow = (m: Record<string, any>) => {
+    if (!m || isChildRow(m)) return false;
+    const src = String(m.source || '').toLowerCase();
+    const rel = normKey(m.relationship);
+    if (src === 'mother') return true;
+    if (rel === 'mae' || rel === 'mae biologica') return true;
+    if (src === 'guardian' && gIsMother) return true;
+    if (motherNameNorm && normKey(m.name) === motherNameNorm) return true;
+    return false;
+  };
+
+  const ordered: Array<Record<string, any>> = [];
+  const seenNames = new Set<string>();
+
+  // 1. Candidate child FIRST (if born)
+  if (!unborn) {
+    const existingChild = members.find(isChildRow);
+    const cName = String(existingChild?.name || reg.name || '').trim();
+    const cBirth = String(existingChild?.birth || reg.birth || '').trim();
+    const cAge =
+      existingChild?.age !== '' && existingChild?.age !== undefined && existingChild?.age !== null
+        ? existingChild.age
+        : cBirth
+          ? (age(cBirth, today) ?? '')
+          : '';
+    if (cName || cBirth) {
+      ordered.push({
+        ...(existingChild || {}),
+        source: 'child',
+        name: cName,
+        birth: cBirth,
+        age: cAge,
+        relationship: 'Candidato',
+        codeBr: existingChild?.codeBr || reg.codeBr || '',
+      });
+      if (normKey(cName)) seenNames.add(normKey(cName));
+    }
+  }
+
+  // 2. Mother SECOND (if in household or registered and living with the family)
+  const existingMother = members.find(isMotherRow);
+  if (existingMother || (motherName && !motherLivesNo)) {
+    const mName = String(existingMother?.name || motherName || '').trim();
+    const mBirth = String(existingMother?.birth || motherBirth || (gIsMother ? reg.guardianBirth || '' : '')).trim();
+    const mAge =
+      existingMother?.age !== '' && existingMother?.age !== undefined && existingMother?.age !== null
+        ? existingMother.age
+        : mBirth
+          ? (age(mBirth, today) ?? '')
+          : '';
+    if (mName) {
+      ordered.push({
+        ...(existingMother || {}),
+        source: 'mother',
+        name: mName,
+        birth: mBirth,
+        age: mAge,
+        relationship: 'Mãe',
+        role: existingMother?.role || (gIsMother ? 'Responsável principal' : ''),
+        isCaregiver: existingMother?.isCaregiver !== undefined ? !!existingMother.isCaregiver : true,
+      });
+      seenNames.add(normKey(mName));
+    }
+  }
+
+  // 3. Remaining members (father, siblings, grandparents, etc.) in registration order
+  for (const m of members) {
+    if (!m || isChildRow(m) || isMotherRow(m)) continue;
+    const mName = String(m.name || '').trim();
+    const mRel = String(m.relationship || '').trim();
+    if (!mName && !mRel) continue;
+    const key = normKey(mName);
+    if (key && seenNames.has(key)) continue;
+    if (key) seenNames.add(key);
+    ordered.push(m);
+  }
+
+  return ordered;
+}
+
+/**
+ * Shared family/household fields that belong to the household nucleus (same guardian Name + CPF)
+ * and are safely copied across sibling registrations WITHOUT ever touching child-specific fields.
+ */
+export const BR_SHARED_FAMILY_FIELDS = [
+  // Address & commute
+  'country',
+  'street',
+  'addressNumber',
+  'city',
+  'state',
+  'zip',
+  'latitude',
+  'longitude',
+  'alternateSame',
+  'alternateCountry',
+  'alternateStreet',
+  'alternateCity',
+  'alternateState',
+  'alternateZip',
+  'alternateLatitude',
+  'alternateLongitude',
+  'addressTime',
+  'previousAddressTime',
+  'walkMinutes',
+  // Contact & parents / guardian
+  'contactEmail',
+  'motherName',
+  'motherBirth',
+  'motherPhone',
+  'motherCpf',
+  'guardianIsMother',
+  'guardianName',
+  'guardianBirth',
+  'guardianPhone',
+  'guardianCpf',
+  'guardianRg',
+  'guardianRgIssuer',
+  'guardianRelationship',
+  'fatherName',
+  'fatherBirth',
+  'fatherPhone',
+  'parentsTogether',
+  'parentsMarital',
+  'fatherAlive',
+  'fatherLives',
+  'motherAlive',
+  'motherLives',
+  'maleEmployment',
+  'maleOccupation',
+  'maleOccupationCode',
+  'femaleEmployment',
+  'femaleOccupation',
+  'femaleOccupationCode',
+  'householdName',
+  'familyReligion',
+  // Caregiver (mother/guardian) literacy, schooling & chronic profile
+  'caregiverFormerCode',
+  'caregiverFormerSurname',
+  'caregiverLiteracy',
+  'caregiverEducation',
+  'caregiverHealth',
+  'caregiverTreatment',
+  'caregiverChronic',
+  'caregiverDisabilities',
+  // Income, housing & socioeconomic family profile
+  'governmentBenefitName',
+  'governmentBenefitAmount',
+  'householdNetIncome',
+  'housingPayment',
+  'minimumWage',
+  'otherSponsorship',
+  'mealsPerDay',
+  'usualFood',
+  'familyIllnesses',
+  'housingDescription',
+  'housingOwnership',
+  'housingDividers',
+  'housingBathroom',
+  'housingWater',
+  'housingQuality',
+  'hasOtherProperty',
+  'otherPropertyValue',
+  'hasCar',
+  'carBrand',
+  'carYear',
+  'hasMotorcycle',
+  'motorcycleBrand',
+  'motorcycleYear',
+  'housingProgram',
+] as const;
+
+function isBlankOrPlaceholder(v: unknown): boolean {
+  if (v === null || v === undefined) return true;
+  if (Array.isArray(v)) return v.length === 0;
+  const s = String(v).trim();
+  if (!s) return true;
+  return /^n[aã]o\s+informado$/i.test(s);
+}
+
+export function extractGuardianIdentity(rec: Record<string, any>): {
+  nameNorm: string;
+  cpfDigits: string;
+  rawName: string;
+  rawCpf: string;
+} {
+  const gIsMother = String(rec?.guardianIsMother ?? 'Sim').toLowerCase() !== 'não';
+  const rawName = String(
+    rec?.guardianName ||
+      rec?.guardian ||
+      (gIsMother ? rec?.motherName || rec?.mother || '' : '') ||
+      ''
+  ).trim();
+  const rawCpf = String(
+    rec?.guardianCpf ||
+      (gIsMother ? rec?.motherCpf || '' : '') ||
+      ''
+  ).trim();
+  return {
+    nameNorm: normKey(rawName),
+    cpfDigits: normalizeCpfDigits(rawCpf),
+    rawName,
+    rawCpf,
+  };
+}
+
+function siblingRelationshipLabel(sex: unknown): string {
+  const s = normKey(sex);
+  if (s.startsWith('f')) return 'Irmã';
+  if (s.startsWith('m')) return 'Irmão';
+  return 'Irmão(ã)';
+}
+
+function richnessScore(rec: Record<string, any>): number {
+  let score = 0;
+  for (const k of BR_SHARED_FAMILY_FIELDS) {
+    if (!isBlankOrPlaceholder(rec[k])) score++;
+  }
+  if (rec.ppiAnswers && typeof rec.ppiAnswers === 'object') {
+    score += Object.values(rec.ppiAnswers).filter((v) => String(v || '').trim()).length * 2;
+  }
+  if (Array.isArray(rec.household)) score += rec.household.length;
+  return score;
+}
+
+export interface FamilyMatchCandidate {
+  sourceKind: 'br' | 'person';
+  id: string;
+  code: string;
+  name: string;
+  record: Record<string, any>;
+}
+
+/**
+ * Finds other BR registrations (preferred) or active participants sharing the exact same
+ * guardian Name + 11-digit CPF as the current registration draft.
+ */
+export function findMatchingFamilyRecords(
+  draft: Record<string, any>,
+  brRows: Array<Record<string, any>> = [],
+  peopleRows: Array<Record<string, any>> = []
+): FamilyMatchCandidate[] {
+  const ident = extractGuardianIdentity(draft);
+  if (ident.cpfDigits.length !== 11 || ident.nameNorm.length < 3) return [];
+
+  const matches: FamilyMatchCandidate[] = [];
+  const seenCodes = new Set<string>();
+  const draftId = String(draft.id || '').trim();
+  const draftCode = String(draft.codeBr || '').trim().toUpperCase();
+  const draftLinkedId = String(draft.linkedPersonId || '').trim();
+
+  const brMatches = (brRows || [])
+    .filter((r) => {
+      if (!r || r.isTest || r.archived) return false;
+      if (draftId && r.id === draftId) return false;
+      if (draftCode && String(r.codeBr || '').trim().toUpperCase() === draftCode) return false;
+      const rId = extractGuardianIdentity(r);
+      return rId.cpfDigits === ident.cpfDigits && rId.nameNorm === ident.nameNorm;
+    })
+    .sort((a, b) => richnessScore(b) - richnessScore(a) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+
+  for (const r of brMatches) {
+    const code = String(r.codeBr || r.migratedCodeVps || '').trim().toUpperCase();
+    if (code) seenCodes.add(code);
+    matches.push({
+      sourceKind: 'br',
+      id: r.id,
+      code: code || 'Pré-cadastro',
+      name: String(r.name || 'Irmão(ã) cadastrado(a)').trim(),
+      record: r,
+    });
+  }
+
+  for (const p of peopleRows || []) {
+    if (!p || p.archived || p.status === 'inativo') continue;
+    if (draftLinkedId && p.id === draftLinkedId) continue;
+    const pCode = String(p.codeBr || p.codeVps || '').trim().toUpperCase();
+    if (draftCode && pCode === draftCode) continue;
+    if (pCode && seenCodes.has(pCode)) continue;
+    const pId = extractGuardianIdentity(p);
+    if (pId.cpfDigits === ident.cpfDigits && pId.nameNorm === ident.nameNorm) {
+      matches.push({
+        sourceKind: 'person',
+        id: p.id,
+        code: pCode || p.id,
+        name: String(p.name || 'Participante').trim(),
+        record: p,
+      });
+    }
+  }
+
+  return matches;
+}
+
+/**
+ * Merges shared family/household fields from a matched sibling/family record into `draft`
+ * WITHOUT overwriting child-specific fields (name, birth, sex, sus, codeBr, school, health, etc.).
+ */
+export function applySharedFamilyData(
+  draft: Record<string, any>,
+  match: FamilyMatchCandidate,
+  today = new Date().toISOString().slice(0, 10),
+  options: { overwrite?: boolean } = {}
+): { next: Record<string, any>; appliedFields: string[]; matchedName: string; matchedCode: string } {
+  const overwrite = Boolean(options.overwrite);
+  const next: Record<string, any> = {
+    ...draft,
+    ppiAnswers: { ...(draft.ppiAnswers || {}) },
+    household: Array.isArray(draft.household) ? draft.household.map((m: any) => ({ ...m })) : [],
+  };
+  const appliedFields: string[] = [];
+  const src = match.record || {};
+
+  const setShared = (field: string, value: any, label?: string) => {
+    if (isBlankOrPlaceholder(value)) return;
+    if (!overwrite && !isBlankOrPlaceholder(next[field])) return;
+    if (JSON.stringify(next[field]) === JSON.stringify(value)) return;
+    next[field] = Array.isArray(value) ? [...value] : value;
+    appliedFields.push(label || field);
+  };
+
+  if (match.sourceKind === 'br') {
+    for (const k of BR_SHARED_FAMILY_FIELDS) {
+      // Keep default minimumWage if source doesn't specify one
+      setShared(k, src[k]);
+    }
+    // Always mark otherProjectChildren = 'Sim' when there is a sibling registered in the project
+    if (overwrite || isBlankOrPlaceholder(next.otherProjectChildren) || next.otherProjectChildren === 'Não') {
+      if (next.otherProjectChildren !== 'Sim') {
+        next.otherProjectChildren = 'Sim';
+        appliedFields.push('otherProjectChildren');
+      }
+    }
+    // Copy shared PPI interview answers (Q2..Q10; Q1 auto-recalculates from household count)
+    if (src.ppiAnswers && typeof src.ppiAnswers === 'object') {
+      let copiedPpi = 0;
+      for (const q of ['2', '3', '4', '5', '6', '7', '8', '9', '10']) {
+        const ans = String(src.ppiAnswers[q] || '').trim().toUpperCase();
+        if (!ans) continue;
+        if (overwrite || !String(next.ppiAnswers[q] || '').trim()) {
+          if (next.ppiAnswers[q] !== ans) {
+            next.ppiAnswers[q] = ans;
+            copiedPpi++;
+          }
+        }
+      }
+      if (copiedPpi > 0) appliedFields.push('ppiAnswers');
+    }
+
+    // Merge household members: preserve current candidate child as Row 1, inherit mother/father/siblings, and add matched sibling
+    const draftChildNorm = normKey(next.name);
+    const draftCodeNorm = normKey(next.codeBr);
+    const srcMembers = resolveHouseholdMembers(src, today);
+    const currentMembers = resolveHouseholdMembers(next, today);
+    const existingNames = new Set(currentMembers.map((m) => normKey(m.name)).filter(Boolean));
+    const merged: Array<Record<string, any>> = [...currentMembers];
+
+    // Ensure candidate child row exists first if born
+    const hasChild = merged.some((m) => m.source === 'child');
+    if (!hasChild && !isChildMarkedUnborn(next, today) && (next.name || next.birth)) {
+      merged.unshift({
+        source: 'child',
+        name: next.name || '',
+        birth: next.birth || '',
+        age: next.birth ? String(age(next.birth, today) ?? '') : '',
+        relationship: 'Candidato',
+        role: '',
+        codeBr: next.codeBr || '',
+        isCaregiver: false,
+      });
+      if (draftChildNorm) existingNames.add(draftChildNorm);
+    }
+
+    let addedMembers = 0;
+    for (const m of srcMembers) {
+      const mName = String(m.name || '').trim();
+      const mNameNorm = normKey(mName);
+      if (!mName) continue;
+      // Skip if this row is the current candidate child itself
+      if ((draftChildNorm && mNameNorm === draftChildNorm) || (draftCodeNorm && normKey(m.codeBr) === draftCodeNorm)) {
+        continue;
+      }
+      // If this row was the source's candidate child, add them as Sibling (Irmão/Irmã)!
+      if (m.source === 'child') {
+        if (existingNames.has(mNameNorm)) continue;
+        merged.push({
+          source: 'manual',
+          name: mName,
+          birth: m.birth || src.birth || '',
+          age: m.age !== '' && m.age !== undefined && m.age !== null ? m.age : src.birth ? String(age(src.birth, today) ?? '') : '',
+          relationship: siblingRelationshipLabel(src.sex),
+          role: '',
+          codeBr: m.codeBr || src.codeBr || '',
+          isCaregiver: false,
+        });
+        existingNames.add(mNameNorm);
+        addedMembers++;
+        continue;
+      }
+      // Mother/father/other members
+      if (m.source === 'mother' || m.source === 'guardian') {
+        const existingIdx = merged.findIndex((x) => x.source === 'mother' || x.source === 'guardian' || normKey(x.relationship) === 'mae');
+        if (existingIdx >= 0) {
+          if (overwrite || isBlankOrPlaceholder(merged[existingIdx].name)) {
+            merged[existingIdx] = { ...merged[existingIdx], ...m, source: 'mother', relationship: m.relationship || 'Mãe' };
+            addedMembers++;
+          }
+          existingNames.add(mNameNorm);
+          continue;
+        }
+      }
+      if (existingNames.has(mNameNorm)) continue;
+      merged.push({ ...m });
+      existingNames.add(mNameNorm);
+      addedMembers++;
+    }
+
+    // Also make sure the matched sibling itself is listed if not already in srcMembers
+    const srcNameNorm = normKey(src.name);
+    if (srcNameNorm && srcNameNorm !== draftChildNorm && !existingNames.has(srcNameNorm) && !isChildMarkedUnborn(src, today)) {
+      merged.push({
+        source: 'manual',
+        name: String(src.name).trim(),
+        birth: src.birth || '',
+        age: src.birth ? String(age(src.birth, today) ?? '') : '',
+        relationship: siblingRelationshipLabel(src.sex),
+        role: '',
+        codeBr: src.codeBr || '',
+        isCaregiver: false,
+      });
+      addedMembers++;
+    }
+
+    if (addedMembers > 0) {
+      next.household = merged;
+      appliedFields.push('household');
+    }
+  } else {
+    // Fallback source from active `people` record
+    setShared('street', src.address);
+    setShared('guardianName', src.guardian);
+    setShared('guardianCpf', src.guardianCpf);
+    setShared('guardianPhone', src.phone);
+    setShared('motherName', src.mother || (normKey(src.guardian) ? src.guardian : ''));
+    setShared('motherPhone', src.motherPhone || src.phone);
+    setShared('fatherName', src.father);
+    setShared('fatherPhone', src.fatherPhone);
+    setShared('contactEmail', src.email);
+    if (next.otherProjectChildren !== 'Sim') {
+      next.otherProjectChildren = 'Sim';
+      appliedFields.push('otherProjectChildren');
+    }
+    const srcName = String(src.name || '').trim();
+    const srcNameNorm = normKey(srcName);
+    const currentMembers = resolveHouseholdMembers(next, today);
+    if (srcName && srcNameNorm !== normKey(next.name) && !currentMembers.some((m) => normKey(m.name) === srcNameNorm)) {
+      next.household = [
+        ...currentMembers,
+        {
+          source: 'manual',
+          name: srcName,
+          birth: src.birth || '',
+          age: src.birth ? String(age(src.birth, today) ?? '') : '',
+          relationship: siblingRelationshipLabel(src.sex),
+          role: '',
+          codeBr: src.codeBr || '',
+          isCaregiver: false,
+        },
+      ];
+      appliedFields.push('household');
+    }
+  }
+
+  // Keep Q1 synced with updated household count
+  const { count } = resolveEffectiveHouseholdCount(next, today);
+  if (count > 0) {
+    next.ppiAnswers['1'] = inferQ1FromHousehold(count);
+  }
+
+  return {
+    next,
+    appliedFields,
+    matchedName: match.name,
+    matchedCode: match.code,
   };
 }
