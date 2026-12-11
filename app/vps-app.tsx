@@ -1,6 +1,6 @@
 'use client';
 import {useState,useEffect,useCallback,useRef,isValidElement,type ReactNode} from 'react';
-import {LayoutDashboard,Users,BookOpen,CalendarDays,ClipboardCheck,ClipboardList,UserPlus,Mail,Inbox,HeartPulse,HeartHandshake,Upload,ChartNoAxesCombined,ShieldCheck,Bell,Settings,Search,Plus,Download,ChevronRight,X,Check,RefreshCw,FileText,Paperclip,Archive,Eye,Menu,LogOut,Clock,Trash2,Save,Flower2,CheckCircle2,Moon,Sun,MessageCircle,Camera} from 'lucide-react';
+import {LayoutDashboard,Users,BookOpen,CalendarDays,ClipboardCheck,ClipboardList,UserPlus,Mail,Inbox,Gift,HeartPulse,HeartHandshake,Upload,ChartNoAxesCombined,ShieldCheck,Bell,Settings,Search,Plus,Download,ChevronRight,X,Check,RefreshCw,FileText,Paperclip,Archive,Eye,Menu,LogOut,Clock,Trash2,Save,Flower2,CheckCircle2,Moon,Sun,MessageCircle,Camera} from 'lucide-react';
 import {age,formatKimono,letterStage} from '../server/policy';
 import {programDisplayLabel} from '../server/br-registrations';
 import {readSpreadsheet,xlsx,download,printDocument,documentHTML,escapeHTML} from './spreadsheets';
@@ -31,7 +31,7 @@ import {computeMonthlyFrequencyReport} from '../server/frequency-summary';
 import {BR_LETTER_TYPES,VPS_LETTER_TYPES,healthStageLabel,isHealthCompletedStatus,nextVpsLetterCode,normalizeVpsLetterType,planVpsLetterRenumbering,resolveHealthStage,type HealthStage} from '../server/vps-letters';
 type Row=Record<string,any>;
 const labels:Row={dashboard:'Visão geral',people:'Participantes',brRegistrations:'Inscrições BR',profileUpdates:'Pendências',classes:'Turmas',classDetail:'Dados da turma',contacts:'Contatos dos responsáveis',schedule:'Horário semanal',attendance:'Frequência',letters:'Correspondências',mailbox:'E-mail',gifts:'Presentes',health:'Saúde BR',sponsors:'Padrinhos',points:'Ponto',staff:'Voluntários',reviews:'Conferência',imports:'Importações',reports:'Relatórios',requests:'Solicitações',notifications:'Notificações',admin:'Acessos e histórico'};
-const icons:Row={dashboard:LayoutDashboard,people:Users,brRegistrations:UserPlus,profileUpdates:ClipboardList,classes:BookOpen,schedule:CalendarDays,attendance:ClipboardCheck,letters:Mail,mailbox:Inbox,gifts:HeartHandshake,health:HeartPulse,sponsors:HeartHandshake,points:Clock,staff:Users,reviews:ShieldCheck,imports:Upload,reports:ChartNoAxesCombined,requests:ShieldCheck,notifications:Bell,admin:Settings};
+const icons:Row={dashboard:LayoutDashboard,people:Users,brRegistrations:UserPlus,profileUpdates:ClipboardList,classes:BookOpen,schedule:CalendarDays,attendance:ClipboardCheck,letters:Mail,mailbox:Inbox,gifts:Gift,health:HeartPulse,sponsors:HeartHandshake,points:Clock,staff:Users,reviews:ShieldCheck,imports:Upload,reports:ChartNoAxesCombined,requests:ShieldCheck,notifications:Bell,admin:Settings};
 const types:Row={regular:'Regular',oficina:'Oficina',lar:'Atendimento no lar',regular_jiu:'Jiu-jitsu do regular'};
 const days=['Domingo','Segunda-feira','Terça-feira','Quarta-feira','Quinta-feira','Sexta-feira','Sábado'];
 const date=(v:string)=>v?new Date(v.slice(0,10)+'T12:00:00').toLocaleDateString('pt-BR'):'Não informada';

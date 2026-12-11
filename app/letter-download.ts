@@ -361,13 +361,14 @@ export async function buildVpsLetterPdfBytes(
     color: purpleDeep,
   });
 
-  // Clean sponsor-only summary card + compact barcode (no participant sex/age clutter)
-  const infoTop = H - 92;
-  const infoBottom = H - 150;
+  // Clean sponsor + sponsored child summary card + compact barcode (no participant sex/age clutter)
+  const infoTop = H - 90;
+  const infoBottom = H - 162;
+  const infoW = cardW - logoSize - 16;
   drawRoundedRect(page, {
     x: cardX,
     y: infoBottom,
-    width: cardW - logoSize - 16,
+    width: infoW,
     height: infoTop - infoBottom,
     radius: 12,
     color: white,
@@ -375,28 +376,49 @@ export async function buildVpsLetterPdfBytes(
     borderWidth: 0.8,
   });
 
+  const bcW = 104;
+  const bcX = cardX + infoW - bcW - 14;
+  const textBoxW = bcX - (cardX + 16) - 12;
+
+  const drawFittedLine = (text: string, x: number, y: number, maxSize: number, f: any, color: any) => {
+    const clean = safeWinAnsi(text);
+    let sz = maxSize;
+    while (sz > 8 && f.widthOfTextAtSize(clean, sz) > textBoxW) sz -= 0.4;
+    page.drawText(clean, { x, y, size: sz, font: f, color });
+  };
+
   page.drawText(safeWinAnsi(sponsorLabel.toUpperCase()), {
     x: cardX + 16,
-    y: infoTop - 20,
-    size: 7.8,
+    y: infoTop - 15,
+    size: 7.2,
     font: bold,
     color: purpleMain,
   });
-  page.drawText(safeWinAnsi(sponsorName).slice(0, 40), {
-    x: cardX + 16,
-    y: infoTop - 39,
-    size: 12.5,
-    font: bold,
-    color: purpleDeep,
+  drawFittedLine(sponsorName, cardX + 16, infoTop - 29.5, 11.4, bold, purpleDeep);
+
+  page.drawLine({
+    start: { x: cardX + 16, y: infoTop - 37.5 },
+    end: { x: cardX + 16 + textBoxW, y: infoTop - 37.5 },
+    thickness: 0.6,
+    color: lineSoft,
   });
 
+  const isChildFem = String(person?.sex || '').trim().toLowerCase().startsWith('f');
+  const childLabel = isChildFem ? 'APADRINHADA' : 'APADRINHADO';
+  page.drawText(safeWinAnsi(childLabel), {
+    x: cardX + 16,
+    y: infoTop - 48.5,
+    size: 7.2,
+    font: bold,
+    color: purpleMain,
+  });
+  drawFittedLine(participantName, cardX + 16, infoTop - 63, 11.4, bold, ink);
+
   // Compact barcode tucked gracefully on the right side of the info card
-  const bcW = 104;
-  const bcX = cardX + (cardW - logoSize - 16) - bcW - 14;
-  drawVisualBarcode(page, code, bcX, infoBottom + 20, bcW, 18, purpleDeep);
+  drawVisualBarcode(page, code, bcX, infoBottom + 27, bcW, 20, purpleDeep);
   page.drawText(safeWinAnsi(code), {
     x: bcX + Math.max(0, (bcW - font.widthOfTextAtSize(safeWinAnsi(code), 6.8)) / 2),
-    y: infoBottom + 9,
+    y: infoBottom + 14,
     size: 6.8,
     font,
     color: muted,
