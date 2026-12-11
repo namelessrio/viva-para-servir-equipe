@@ -6,6 +6,8 @@ import {
   Download,
   FileText,
   FileUp,
+  Mail,
+  MailPlus,
   MessageCircle,
   Search,
   Upload,
@@ -71,6 +73,8 @@ export default function LettersPanel({
   onOpenPerson,
   onOpenLetter,
   onOpenLetterPdf,
+  onNewVpsLetter,
+  onEditSendVpsLetter,
   onImport,
   onBatchImportPdfs,
   onChangeStage,
@@ -93,6 +97,8 @@ export default function LettersPanel({
   onOpenPerson: (p: Row) => void;
   onOpenLetter: (l: Row) => void;
   onOpenLetterPdf: (l: Row, attachedFile: Row | null) => Promise<void>;
+  onNewVpsLetter?: () => void;
+  onEditSendVpsLetter?: (l: Row) => void;
   onImport: () => void;
   onBatchImportPdfs: (files: File[], onProgress: (done: number, total: number) => void) => Promise<BatchPdfSummary>;
   onChangeStage: (l: Row, next: LetterStage) => Promise<void>;
@@ -378,6 +384,11 @@ export default function LettersPanel({
             )}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {!teacher && state.permissions?.letters?.save && onNewVpsLetter && letterProgram === '' && (
+              <button type="button" className="button primary" onClick={onNewVpsLetter}>
+                <MailPlus size={16} /> Nova carta VPS
+              </button>
+            )}
             {canConfer && (
               <button
                 type="button"
@@ -484,7 +495,9 @@ export default function LettersPanel({
               <option value="pendente">Pendente ({stageCounts.pendente})</option>
               <option value="entrega_conferir">Entrega a conferir ({stageCounts.entrega_conferir})</option>
               <option value="conferida">Conferida ({stageCounts.conferida})</option>
-              <option value="enviada">Enviada à Compassion ({stageCounts.enviada})</option>
+              <option value="enviada">
+                {letterProgram === 'VPS' ? 'Enviada' : 'Enviada à Compassion'} ({stageCounts.enviada})
+              </option>
             </select>
           )}
         </div>
@@ -533,7 +546,7 @@ export default function LettersPanel({
                   <option value="pendente">Pendente</option>
                   <option value="entrega_conferir">Entrega a conferir</option>
                   <option value="conferida">Conferida</option>
-                  <option value="enviada">Enviada à Compassion</option>
+                  <option value="enviada">{letterProgram === 'VPS' ? 'Enviada' : 'Enviada à Compassion'}</option>
                 </select>
                 <button
                   type="button"
@@ -632,7 +645,7 @@ export default function LettersPanel({
                         </span>
                       ) : l.program === 'VPS' ? (
                         <span className="badge purple" style={{ marginTop: 3 }}>
-                          Modelo VPS
+                          {String(l.body || '').trim() ? 'Modelo VPS · Texto preenchido' : 'Modelo VPS · Sem texto'}
                         </span>
                       ) : null}
                     </td>
@@ -678,6 +691,16 @@ export default function LettersPanel({
                     </td>
                     <td>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {l.program === 'VPS' && !teacher && state.permissions?.letters?.save && onEditSendVpsLetter && (
+                          <button
+                            type="button"
+                            className="button primary"
+                            onClick={() => onEditSendVpsLetter(l)}
+                            title="Escrever texto da carta VPS, anexar arquivo e enviar ao e-mail do padrinho"
+                          >
+                            <Mail size={15} /> Editar carta / Enviar
+                          </button>
+                        )}
                         {(attachedPdf || l.program === 'VPS') && (
                           <button
                             type="button"
@@ -693,7 +716,7 @@ export default function LettersPanel({
                         </button>
                         <button
                           type="button"
-                          className="button primary"
+                          className={l.program === 'VPS' && !teacher && onEditSendVpsLetter ? 'button' : 'button primary'}
                           onClick={() => openLetterWhatsApp(l, p)}
                           title={p.phone ? `Enviar cobrança no WhatsApp (${p.phone})` : 'Copiar mensagem de cobrança'}
                         >

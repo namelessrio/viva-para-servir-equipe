@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Download, FileText, Image as ImageIcon, Mail, Send, Upload, X } from 'lucide-react';
+import { Check, Download, FileText, Image as ImageIcon, Mail, Save, Send, Upload, X } from 'lucide-react';
 import { buildVpsLetterPdfBytes } from './letter-download';
 import { download } from './spreadsheets';
 import { buildVpsLetterEmail } from '../server/vps-email-templates';
@@ -25,6 +25,7 @@ export default function VpsLetterEmailModal({
   profile,
   busy,
   onUploadFile,
+  onSaveDraft,
   onSend,
   onClose,
 }: {
@@ -36,6 +37,7 @@ export default function VpsLetterEmailModal({
   profile: string;
   busy: boolean;
   onUploadFile: (file: File, letterId: string) => Promise<void>;
+  onSaveDraft: (patch: Row) => Promise<any>;
   onSend: (payload: Row) => Promise<any>;
   onClose: () => void;
 }) {
@@ -63,6 +65,7 @@ export default function VpsLetterEmailModal({
   const [selectedFileId, setSelectedFileId] = useState(attachedFiles[0]?.id || '');
   const [customNote, setCustomNote] = useState('');
   const [sending, setSending] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [localError, setLocalError] = useState('');
 
@@ -142,6 +145,23 @@ export default function VpsLetterEmailModal({
       setLocalError(e?.message || 'Erro ao anexar arquivo.');
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function handleSaveDraft() {
+    setLocalError('');
+    setSavingDraft(true);
+    try {
+      await onSaveDraft({
+        ...letter,
+        body: bodyText,
+        verse: verseText,
+        sponsorId: selectedSponsorId || letter.sponsorId || '',
+      });
+    } catch (e: any) {
+      setLocalError(e?.message || 'Não foi possível salvar o texto da carta.');
+    } finally {
+      setSavingDraft(false);
     }
   }
 
@@ -400,10 +420,13 @@ export default function VpsLetterEmailModal({
           )}
 
           <div className="modal-actions" style={{ marginTop: 14 }}>
-            <button type="button" className="button" disabled={sending || busy} onClick={onClose}>
+            <button type="button" className="button" disabled={sending || savingDraft || busy} onClick={onClose}>
               Cancelar
             </button>
-            <button type="submit" className="button primary" disabled={sending || busy || uploading}>
+            <button type="button" className="button" disabled={sending || savingDraft || busy} onClick={handleSaveDraft}>
+              <Save size={16} /> {savingDraft ? 'Salvando texto…' : 'Salvar texto'}
+            </button>
+            <button type="submit" className="button primary" disabled={sending || savingDraft || busy || uploading}>
               {sending ? <Check size={16} /> : <Send size={16} />}
               {sending ? 'Enviando e-mail…' : 'Enviar carta por e-mail'}
             </button>

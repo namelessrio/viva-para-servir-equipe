@@ -560,3 +560,17 @@ tbody tr{transition:background .14s ease}
   .freq-summary-banner{grid-template-columns:1fr}
   .freq-mod-pills{grid-template-columns:1fr}
 }
+
+/* VPS New Letter Type Picker Cards */
+.vps-type-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:6px}
+.vps-type-card{display:flex;flex-direction:column;align-items:flex-start;gap:5px;padding:12px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--panel);color:var(--ink);text-align:left;cursor:pointer;transition:border-color .16s ease,background-color .16s ease,transform .14s ease,box-shadow .16s ease}
+.vps-type-card:hover{border-color:var(--violet);transform:translateY(-1px);box-shadow:0 6px 16px rgba(103,67,162,.1)}
+.vps-type-card.active{border-color:var(--violet);background:rgba(103,67,162,.09);box-shadow:0 0 0 1px var(--violet)}
+.vps-type-card strong{font-size:14px;line-height:1.25;color:var(--ink)}
+.vps-type-card small{font-size:12px;line-height:1.35;color:var(--muted)}
+:root[data-theme="dark"] .vps-type-card{background:#23232a;border-color:#34343f}
+:root[data-theme="dark"] .vps-type-card:hover{border-color:#9d76f2}
+:root[data-theme="dark"] .vps-type-card.active{background:rgba(157,118,242,.2);border-color:#9d76f2;box-shadow:0 0 0 1px #9d76f2}
+@media(max-width:600px){
+  .vps-type-grid{grid-template-columns:1fr}
+}
