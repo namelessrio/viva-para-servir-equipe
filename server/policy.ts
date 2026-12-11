@@ -38,10 +38,26 @@ export function can(u:Actor,action:string,kind=''):boolean{
  if(action==='import')return ['gestao','acompanhamento'].includes(u.role)&&can(u,'save',kind);
  return false;
 }
+export function formatKimono(v:any):string{
+ if(!v)return '';
+ if(typeof v==='string')return v.trim();
+ if(typeof v==='object'){
+  const size=String(v.size||'').trim();
+  if(v.owns===true&&size)return `Possui (${size})`;
+  if(v.owns===true)return 'Possui';
+  if(v.owns===false&&size)return `Não possui (${size})`;
+  if(v.owns===false)return 'Não possui';
+  return size;
+ }
+ return String(v);
+}
 export function ownPerson(u:Actor,p:any){return u.role!=='professor'||p.classIds?.some((id:string)=>u.groups.includes(id))}
 export function personView(u:Actor,p:any){
- const base={id:p.id,name:p.name,codeBr:p.codeBr,codeVps:p.codeVps,birth:p.birth,sex:p.sex,programs:p.programs,classIds:p.classIds,status:p.status,version:p.version,demo:p.demo,hasPhoto:p.hasPhoto,photoUpdatedAt:p.photoUpdatedAt,guardian:p.guardian,mother:p.mother,father:p.father,phone:p.phone,motherPhone:p.motherPhone,fatherPhone:p.fatherPhone,weight:p.weight,height:p.height,schoolName:p.schoolName,grade:p.grade,schoolShift:p.schoolShift,education:p.education,kimono:p.kimono};
- return u.role==='professor'?base:{...p};
+ const kimono=formatKimono(p.kimono);
+ const programs=Array.isArray(p.programs)?p.programs:[];
+ const classIds=Array.isArray(p.classIds)?p.classIds:[];
+ const base={id:p.id,name:p.name,codeBr:p.codeBr,codeVps:p.codeVps,birth:p.birth,sex:p.sex,programs,classIds,status:p.status,version:p.version,demo:p.demo,hasPhoto:p.hasPhoto,photoUpdatedAt:p.photoUpdatedAt,guardian:p.guardian,mother:p.mother,father:p.father,phone:p.phone,motherPhone:p.motherPhone,fatherPhone:p.fatherPhone,weight:p.weight,height:p.height,schoolName:p.schoolName,grade:p.grade,schoolShift:p.schoolShift,education:p.education,kimono};
+ return u.role==='professor'?base:{...p,programs,classIds,kimono};
 }
 export function projectState(u:Actor,all:any){
  const people=all.people.filter((p:any)=>ownPerson(u,p));const ids=new Set(people.map((p:any)=>p.id));
