@@ -568,3 +568,39 @@ test('findMatchingFamilyRecords + applySharedFamilyData shares family nucleus by
     0
   );
 });
+
+test('nextBrCode fills free gaps (382, 383, 388, 389, 390) in ascending order before advancing to 394, 395...', () => {
+  const people = [
+    { codeBr: 'BR066500001' },
+    { codeBr: 'BR066500366' },
+    { codeBr: 'BR066500368' },
+  ];
+  // Active batch has 368..381, 384..387, 391..393 occupied; 382, 383, 388, 389, 390 blank (pending)
+  const occupiedNums = [368, 369, 370, 371, 372, 373, 374, 375, 376, 377, 378, 379, 380, 381, 384, 385, 386, 387, 391, 392, 393];
+  const regs = [
+    ...occupiedNums.map((n) => ({ codeBr: `BR0665${String(n).padStart(5, '0')}` })),
+    { codeBr: '', name: 'Deivysson (pendente)' },
+    { codeBr: '', name: 'Luana (pendente)' },
+  ];
+
+  assert.deepEqual(br.availableBrGapCodes(people, regs), [
+    'BR066500382',
+    'BR066500383',
+    'BR066500388',
+    'BR066500389',
+    'BR066500390',
+  ]);
+
+  const expectedSequence = ['BR066500382', 'BR066500383', 'BR066500388', 'BR066500389', 'BR066500390', 'BR066500394', 'BR066500395'];
+  for (const expected of expectedSequence) {
+    const picked = br.nextBrCode(people, regs);
+    assert.equal(picked, expected);
+    regs.push({ codeBr: picked });
+  }
+
+  // Short-number normalization convenience
+  assert.equal(br.normalizeBrCodeInput('382'), 'BR066500382');
+  assert.equal(br.normalizeBrCodeInput('00382'), 'BR066500382');
+  assert.equal(br.normalizeBrCodeInput('br0665382'), 'BR066500382');
+  assert.equal(br.normalizeBrCodeInput(''), '');
+});

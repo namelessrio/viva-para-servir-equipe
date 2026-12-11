@@ -9,7 +9,7 @@ import {runtimeEnv as env} from './runtime-env';
 import {readSessionFromRequest,hashPassword} from './auth';
 import {can,isDirector,ownPerson,personView,formatKimono,projectState,profiles,validDay,canTransition,letterStage,validateReplacement,csvCell,monday,age,type Actor} from './policy';
 import {demonstration} from './demo';
-import {BR_DEFAULTS,applySharedFamilyData,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,findMatchingFamilyRecords,nextBrCode,nextVpsCode,normalizeSex} from './br-registrations';
+import {BR_DEFAULTS,applySharedFamilyData,availableBrGapCodes,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,evaluateBrCompleteness,findMatchingFamilyRecords,nextBrCode,nextVpsCode,normalizeBrCodeInput,normalizeSex} from './br-registrations';
 import {healthStageLabel,isHealthCompletedStatus,nextVpsLetterCode,normalizeHealthStatus,normalizeVpsLetterType,planVpsLetterRenumbering,replaceLetterCodeText,resolveHealthStage} from './vps-letters';
 import {buildVpsLetterEmail,emailProviderStatusAsync,sendExternalEmail} from './vps-email';
 import {canUseMailbox} from './mailbox';
@@ -147,14 +147,20 @@ async function state(u:Actor,month=today().slice(0,7)){
  const allClassMap=new Map<string,any>(all.classes.map((c:any)=>[c.id,c]));
  const allUserMap=new Map<string,any>(all.users.map((x:any)=>[x.id,x]));
  const allBrRows=(all.brRegistrations||[])
-  .filter((r:any)=>r.isTest||/^BR0665\d+$/i.test(String(r.codeBr||'').trim()))
+  .filter((r:any)=>r.isTest||/^BR0665\d+$/i.test(String(r.codeBr||'').trim())||Boolean(String(r.name||r.guardianName||r.motherName||'').trim()))
   .map((r:any)=>({...r,derived:computeBrDerived(r,today())}))
-  .sort((a:any,b:any)=>String(a.codeBr||'ZZZ').localeCompare(String(b.codeBr||'ZZZ'))||String(a.createdAt||'').localeCompare(String(b.createdAt||'')));
+  .sort((a:any,b:any)=>{
+   const ac=String(a.codeBr||'').trim();
+   const bc=String(b.codeBr||'').trim();
+   if(ac&&!bc)return -1;
+   if(!ac&&bc)return 1;
+   return ac.localeCompare(bc)||String(a.name||'').localeCompare(String(b.name||''))||String(a.createdAt||'').localeCompare(String(b.createdAt||''));
+  });
  const realBr=allBrRows.filter((r:any)=>!r.isTest);
  const brActiveCount=realBr.filter((r:any)=>r.status==='ativo').length;
  const brPreCount=realBr.filter((r:any)=>(r.status||'pré-cadastro')==='pré-cadastro').length;
  const brCapacity=35;
- const brRegistrations=can(u,'view','brRegistrations')?{rows:allBrRows,capacity:brCapacity,active:brActiveCount,remaining:Math.max(0,brCapacity-brActiveCount),preregistrations:brPreCount,nextCodeBr:nextBrCode(all.people,allBrRows),nextCodeVps:nextVpsCode(all.people),canActivate:isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id),defaults:{...BR_DEFAULTS,completedOn:today(),ppiDate:today(),completedBy:u.name,ppiInterviewer:u.name}}:null;
+ const brRegistrations=can(u,'view','brRegistrations')?{rows:allBrRows,capacity:brCapacity,active:brActiveCount,remaining:Math.max(0,brCapacity-brActiveCount),preregistrations:brPreCount,nextCodeBr:nextBrCode(all.people,allBrRows),availableGaps:availableBrGapCodes(all.people,allBrRows),nextCodeVps:nextVpsCode(all.people),canActivate:isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id),defaults:{...BR_DEFAULTS,completedOn:today(),ppiDate:today(),completedBy:u.name,ppiInterviewer:u.name}}:null;
  const enrichedPu=(all.profileUpdates||[]).map((item:any)=>{
   const person=allPeopleMap.get(item.personId)||all.people.find((p:any)=>item.code&&(p.codeBr===item.code||p.codeVps===item.code));
   const classIds=person?.classIds?.length?person.classIds:(item.assignedClassIds||[]);
@@ -359,18 +365,28 @@ export async function handle(req:Request){try{
   const input=b.data||{};const old=input.id?await get('brRegistrations',input.id):null;
   if(old?.archived)fail('Inscrição arquivada.',409);
   const allPeople=await rows('people',true),allRegs=await rows('brRegistrations',true);
+  const activePeople=allPeople.filter(p=>!p.archived);
+  const activeRegs=allRegs.filter(r=>!r.archived&&!r.isTest);
   const locked=!!old?.codeLocked||old?.status==='ativo';
-  let codeBr=str(input.codeBr??old?.codeBr,30).toUpperCase();
+  const rawCodeProvided=input.codeBr!==undefined;
+  let codeBr=normalizeBrCodeInput(rawCodeProvided?input.codeBr:old?.codeBr);
   if(locked&&old?.codeBr&&codeBr!==old.codeBr)fail('O código BR já foi ativado e não pode mais ser alterado.');
-  if(!codeBr&&!input.isTest&&!old?.isTest)codeBr=nextBrCode(allPeople,allRegs);
-  if(codeBr&&!input.isTest&&!old?.isTest&&!/^BR0665\d+$/.test(codeBr))fail('Use o formato BR0665 seguido de números (ex.: BR066500379).');
+  const draftCheck={...BR_DEFAULTS,...old,...input,codeBr};
+  const comp=evaluateBrCompleteness(draftCheck,today());
+  // Pending pre-registrations stay with blank BR so they don't reserve codes in the queue.
+  // Once complete (and not explicitly cleared by the user), auto-assign the next available BR (gaps first, then max+1).
+  if(!codeBr&&!input.isTest&&!old?.isTest&&comp.isComplete&&!b.keepBlankCode){
+   codeBr=nextBrCode(activePeople,activeRegs);
+  }
+  if(codeBr&&!input.isTest&&!old?.isTest&&!/^BR0665\d+$/.test(codeBr))fail('Use o formato BR0665 seguido de números (ex.: BR066500382).');
   if(codeBr&&!input.isTest&&!old?.isTest){
-   const dupReg=allRegs.find(r=>r.id!==old?.id&&!r.isTest&&r.codeBr===codeBr);
-   const dupPerson=allPeople.find(p=>p.codeBr===codeBr&&p.id!==old?.linkedPersonId);
-   if(dupReg||dupPerson)fail('Este código BR já está em uso. Gere ou informe o próximo código disponível.');
+   const dupReg=activeRegs.find(r=>r.id!==old?.id&&String(r.codeBr||'').toUpperCase()===codeBr);
+   const dupPerson=activePeople.find(p=>String(p.codeBr||'').toUpperCase()===codeBr&&p.id!==old?.linkedPersonId);
+   if(dupReg||dupPerson)fail(`O código ${codeBr} já está em uso por outro cadastro.`);
   }
   const at=stamp();
-  const next={...BR_DEFAULTS,...old,...input,id:old?.id||id(),codeBr,status:old?.status||'pré-cadastro',codeLocked:locked,createdAt:old?.createdAt||at,updatedAt:at,updatedBy:u.id,completedBy:str(input.completedBy??old?.completedBy??u.name,150),completedOn:str(input.completedOn??old?.completedOn??today(),10)};
+  const nextHousehold=Array.isArray(input.household??old?.household)?(input.household??old?.household).map((m:any)=>m&&m.source==='child'?{...m,codeBr}:m):[];
+  const next={...BR_DEFAULTS,...old,...input,id:old?.id||id(),codeBr,household:nextHousehold,status:old?.status||'pré-cadastro',codeLocked:locked,createdAt:old?.createdAt||at,updatedAt:at,updatedBy:u.id,completedBy:str(input.completedBy??old?.completedBy??u.name,150),completedOn:str(input.completedOn??old?.completedOn??today(),10)};
   delete next.derived;
   const saved=await write(u,'brRegistrations',next,old,old?'atualizar inscrição BR':'criar inscrição BR');
   const syncedSiblings:Array<{id:string;codeBr:string;name:string}>=[];

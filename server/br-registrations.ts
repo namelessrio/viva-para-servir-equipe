@@ -767,20 +767,81 @@ export function computeBrDerived(reg: Record<string, any>, today: string) {
   };
 }
 
-export function nextBrCode(people: Array<Record<string, any>>, regs: Array<Record<string, any>>): string {
-  let max = 0;
-  const scan = (val: unknown) => {
-    const m = /^BR0665(\d+)$/.exec(String(val || '').trim());
-    if (m) {
-      const n = Number(m[1]);
-      if (Number.isFinite(n) && n > max) max = n;
-    }
-  };
-  for (const p of people || []) scan(p.codeBr);
-  for (const r of regs || []) {
-    if (!r.isTest) scan(r.codeBr);
+export function normalizeBrCodeInput(raw: unknown): string {
+  const s = String(raw ?? '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '');
+  if (!s) return '';
+  if (/^\d{3,5}$/.test(s)) {
+    return `BR0665${s.padStart(5, '0')}`;
   }
-  return `BR0665${String(max + 1).padStart(5, '0')}`;
+  const m = /^BR0665(\d+)$/.exec(s);
+  if (m) {
+    const suffix = m[1].length <= 5 ? m[1].padStart(5, '0') : m[1];
+    return `BR0665${suffix}`;
+  }
+  return s;
+}
+
+function collectBrCodeStats(people: Array<Record<string, any>>, regs: Array<Record<string, any>>) {
+  const used = new Set<number>();
+  let maxAll = 0;
+  let minReg = 0;
+  let maxReg = 0;
+  const parseNum = (val: unknown): number | null => {
+    const m = /^BR0665(\d+)$/i.exec(String(val || '').trim());
+    if (!m) return null;
+    const n = Number(m[1]);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  };
+  for (const p of people || []) {
+    if (p?.archived) continue;
+    const n = parseNum(p?.codeBr);
+    if (n !== null) {
+      used.add(n);
+      if (n > maxAll) maxAll = n;
+    }
+  }
+  for (const r of regs || []) {
+    if (!r || r.isTest || r.archived) continue;
+    const n = parseNum(r.codeBr);
+    if (n !== null) {
+      used.add(n);
+      if (n > maxAll) maxAll = n;
+      if (n > maxReg) maxReg = n;
+      if (minReg === 0 || n < minReg) minReg = n;
+    }
+  }
+  return { used, maxAll, minReg, maxReg };
+}
+
+/**
+ * Returns free BR codes (gaps) within the active registration batch in ascending order,
+ * e.g. ['BR066500382', 'BR066500383', 'BR066500388', 'BR066500389', 'BR066500390'].
+ */
+export function availableBrGapCodes(people: Array<Record<string, any>>, regs: Array<Record<string, any>>): string[] {
+  const { used, minReg, maxAll } = collectBrCodeStats(people, regs);
+  if (minReg <= 0 || minReg > maxAll) return [];
+  const gaps: string[] = [];
+  for (let n = minReg; n <= maxAll; n++) {
+    if (!used.has(n)) {
+      gaps.push(`BR0665${String(n).padStart(5, '0')}`);
+    }
+  }
+  return gaps;
+}
+
+/**
+ * Picks the next available BR code in strict ascending order:
+ * fills any free gap inside the current registration batch first (e.g. 382, 383, 388, 389, 390),
+ * then continues right after the highest existing BR code (e.g. 394, 395, 396...).
+ */
+export function nextBrCode(people: Array<Record<string, any>>, regs: Array<Record<string, any>>): string {
+  const gaps = availableBrGapCodes(people, regs);
+  if (gaps.length > 0) return gaps[0];
+  const { maxAll } = collectBrCodeStats(people, regs);
+  return `BR0665${String(maxAll + 1).padStart(5, '0')}`;
 }
 
 export function nextVpsCode(people: Array<Record<string, any>>): string {

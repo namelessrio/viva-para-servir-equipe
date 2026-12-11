@@ -19,6 +19,7 @@ import {
   Sparkles,
   Check,
   ChevronLeft,
+  Pencil,
   Users,
 } from 'lucide-react';
 import { age } from '../server/policy';
@@ -56,6 +57,7 @@ import {
   findMatchingFamilyRecords,
   inferPpiFromForm,
   normalizeBenefitName,
+  normalizeBrCodeInput,
   resolveHouseholdMembers,
 } from '../server/br-registrations';
 import { downloadBrFullPacketPdf } from './br-documents';
@@ -224,6 +226,8 @@ export default function BrRegistrationsPanel({
   const dialogRef = useRef<HTMLElement | null>(null);
   const [activating, setActivating] = useState<{ mode: 'br' | 'vps'; reg: Row; classIds: string[]; reason: string } | null>(null);
   const [waFallback, setWaFallback] = useState<{ title: string; text: string; copied: boolean } | null>(null);
+  const [quickCodeEdit, setQuickCodeEdit] = useState<{ reg: Row; codeBr: string } | null>(null);
+  const [keepBlankCode, setKeepBlankCode] = useState(false);
 
   // Single text-guide state inside modal
   const [pasteText, setPasteText] = useState('');
@@ -237,6 +241,7 @@ export default function BrRegistrationsPanel({
     setImportBundle(null);
     setImportFeedback('');
     setSyncFamilyOnSave(true);
+    setKeepBlankCode(false);
     autoFilledFamilyKeyRef.current = '';
   }
 
@@ -256,10 +261,10 @@ export default function BrRegistrationsPanel({
       ...br.defaults,
       minimumWage: String(DEFAULT_MINIMUM_WAGE),
       unborn: false,
-      codeBr: br.nextCodeBr,
+      codeBr: '',
       status: 'pré-cadastro',
       household: [
-        { source: 'child', name: '', birth: '', age: '', relationship: 'Candidato', role: '', codeBr: br.nextCodeBr, isCaregiver: false },
+        { source: 'child', name: '', birth: '', age: '', relationship: 'Candidato', role: '', codeBr: '', isCaregiver: false },
         { source: 'guardian', name: '', birth: '', age: '', relationship: 'Mãe', role: 'Responsável principal', codeBr: '', isCaregiver: true },
       ],
       ppiAnswers: {},
@@ -497,9 +502,10 @@ export default function BrRegistrationsPanel({
     }
     // Persist any auto-inferred PPI answers along with explicit ones so they stay saved
     const mergedPpi = { ...inferPpiFromForm(baseEditing, state.today), ...(baseEditing.ppiAnswers || {}) };
-    const payload = { ...baseEditing, ppiAnswers: mergedPpi };
+    const normalizedCode = normalizeBrCodeInput(baseEditing.codeBr);
+    const payload = { ...baseEditing, codeBr: normalizedCode, ppiAnswers: mergedPpi };
     const r = await act(
-      { action: 'saveBrRegistration', data: payload, syncFamily: syncFamilyOnSave },
+      { action: 'saveBrRegistration', data: payload, syncFamily: syncFamilyOnSave, keepBlankCode: keepBlankCode && !normalizedCode },
       closeAfter || !nextTab
         ? baseEditing.id
           ? 'Inscrição BR salva.'
@@ -668,7 +674,11 @@ export default function BrRegistrationsPanel({
             </span>
           </div>
           <strong style={{ fontSize: '1.35rem' }}>{br.nextCodeBr}</strong>
-          <small>Salário mínimo PPI: R$ 1.621,00</small>
+          <small>
+            {Array.isArray(br.availableGaps) && br.availableGaps.length > 0
+              ? `Livres na fila: ${br.availableGaps.map((c: string) => c.slice(-3).replace(/^0+/, '') || c).join(', ')}`
+              : 'Salário mínimo PPI: R$ 1.621,00'}
+          </small>
         </div>
         <div className="metric card">
           <div className="metric-top">
@@ -752,11 +762,28 @@ export default function BrRegistrationsPanel({
                 return (
                   <tr key={r.id}>
                     <td>
-                      <strong>{r.codeBr || 'Sem código'}</strong>
+                      {r.codeBr ? (
+                        <strong>{r.codeBr}</strong>
+                      ) : (
+                        <span className="badge amber">Sem BR</span>
+                      )}
                       {locked && (
                         <small style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
                           <Lock size={11} /> travado
                         </small>
+                      )}
+                      {!locked && !r.isTest && state.permissions?.brRegistrations?.save && (
+                        <div style={{ marginTop: 4 }}>
+                          <button
+                            type="button"
+                            className="text-button"
+                            style={{ fontSize: 12, padding: 0, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                            onClick={() => setQuickCodeEdit({ reg: r, codeBr: r.codeBr || '' })}
+                            title="Editar ou limpar o número da BR deste pré-cadastro"
+                          >
+                            <Pencil size={12} /> {r.codeBr ? 'Editar BR' : 'Definir BR'}
+                          </button>
+                        </div>
                       )}
                       {r.migratedCodeVps && <small>VPS: {r.migratedCodeVps}</small>}
                       <small>{fmtDate(r.completedOn)}</small>
@@ -969,12 +996,97 @@ export default function BrRegistrationsPanel({
         </div>
       )}
 
+      {quickCodeEdit && (
+        <div className="scrim" onClick={() => !busy && setQuickCodeEdit(null)}>
+          <section role="dialog" aria-modal="true" className="dialog" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+            <header>
+              <div>
+                <small>EDITAR NÚMERO BR · PRÉ-CADASTRO</small>
+                <h2>{quickCodeEdit.reg.name || 'Inscrição BR'}</h2>
+              </div>
+              <button type="button" className="icon-btn" aria-label="Fechar" onClick={() => !busy && setQuickCodeEdit(null)}>
+                <X size={20} />
+              </button>
+            </header>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const normalized = normalizeBrCodeInput(quickCodeEdit.codeBr);
+                const r = await act(
+                  {
+                    action: 'saveBrRegistration',
+                    data: { ...quickCodeEdit.reg, codeBr: normalized },
+                    syncFamily: false,
+                    keepBlankCode: !normalized,
+                  },
+                  normalized ? `Código BR atualizado para ${normalized}.` : 'Código BR deixado em branco (vaga liberada na fila).'
+                );
+                if (r) setQuickCodeEdit(null);
+              }}
+            >
+              <label className="field wide">
+                <span>Número da BR (digite completo ou apenas o final, ex.: 382)</span>
+                <input
+                  value={quickCodeEdit.codeBr}
+                  onChange={(e) => setQuickCodeEdit({ ...quickCodeEdit, codeBr: e.target.value })}
+                  onBlur={() =>
+                    setQuickCodeEdit((prev) => (prev ? { ...prev, codeBr: normalizeBrCodeInput(prev.codeBr) } : prev))
+                  }
+                  placeholder={`Ex.: ${br.nextCodeBr} (ou deixe em branco)`}
+                  autoFocus
+                />
+              </label>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setQuickCodeEdit({ ...quickCodeEdit, codeBr: br.nextCodeBr })}
+                >
+                  Próximo livre ({br.nextCodeBr})
+                </button>
+                {(br.availableGaps || []).slice(0, 8).map((g: string) => (
+                  <button
+                    key={g}
+                    type="button"
+                    className="button"
+                    style={{ fontSize: 12 }}
+                    onClick={() => setQuickCodeEdit({ ...quickCodeEdit, codeBr: g })}
+                  >
+                    {g.slice(-3)}
+                  </button>
+                ))}
+                {quickCodeEdit.codeBr && (
+                  <button
+                    type="button"
+                    className="button"
+                    onClick={() => setQuickCodeEdit({ ...quickCodeEdit, codeBr: '' })}
+                  >
+                    Deixar em branco
+                  </button>
+                )}
+              </div>
+              <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>
+                Cadastros com pendência podem ficar sem BR para não ocupar a fila. Ao deixar em branco, o número volta automaticamente para a ordem das próximas inscrições.
+              </p>
+              <div className="modal-actions" style={{ marginTop: 14 }}>
+                <button type="button" className="button" disabled={busy} onClick={() => setQuickCodeEdit(null)}>
+                  Cancelar
+                </button>
+                <button type="submit" className="button primary" disabled={busy}>
+                  <Save size={15} /> {busy ? 'Salvando…' : 'Salvar número BR'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
       {editing && (
         <div className="scrim" onClick={() => setEditing(null)}>
           <section ref={dialogRef} role="dialog" aria-modal="true" className="dialog" style={{ maxWidth: 920 }} onClick={(e) => e.stopPropagation()}>
             <header>
               <div>
-                <small>INSCRIÇÃO BR · {editing.codeBr || br.nextCodeBr}</small>
+                <small>INSCRIÇÃO BR · {editing.codeBr || `Sem BR (próximo livre: ${br.nextCodeBr})`}</small>
                 <h2>{editing.id ? editing.name || 'Editar formulário BR' : 'Nova inscrição BR (pré-cadastro)'}</h2>
               </div>
               <button className="icon-btn" aria-label="Fechar" onClick={() => setEditing(null)}>
@@ -1283,15 +1395,77 @@ export default function BrRegistrationsPanel({
 
               {formTab === 'id' && (
                 <div className="form-grid">
-                  <label className="field">
-                    <span>Código BR (001) {editing.codeLocked || editing.status === 'ativo' ? '(travado após ativação)' : '(automático)'}</span>
-                    <input
-                      value={editing.codeBr || ''}
-                      disabled={!!editing.codeLocked || editing.status === 'ativo'}
-                      onChange={(e) => setField('codeBr', e.target.value)}
-                      placeholder={br.nextCodeBr}
-                    />
-                  </label>
+                  <div className="field wide">
+                    <span>
+                      Código BR (001){' '}
+                      {editing.codeLocked || editing.status === 'ativo'
+                        ? '(travado após ativação)'
+                        : '(editável · em branco enquanto houver pendência)'}
+                    </span>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+                      <input
+                        style={{ flex: 1, minWidth: 200 }}
+                        value={editing.codeBr || ''}
+                        disabled={!!editing.codeLocked || editing.status === 'ativo'}
+                        onChange={(e) => {
+                          setKeepBlankCode(!e.target.value.trim());
+                          setField('codeBr', e.target.value);
+                        }}
+                        onBlur={() => {
+                          const norm = normalizeBrCodeInput(editing.codeBr);
+                          if (norm !== (editing.codeBr || '')) setField('codeBr', norm);
+                        }}
+                        placeholder={`Em branco (ao concluir pega ${br.nextCodeBr}) ou digite ex.: 382`}
+                      />
+                      {!(editing.codeLocked || editing.status === 'ativo') && (
+                        <>
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() => {
+                              setKeepBlankCode(false);
+                              setField('codeBr', br.nextCodeBr);
+                            }}
+                          >
+                            Usar próximo ({br.nextCodeBr})
+                          </button>
+                          {editing.codeBr && (
+                            <button
+                              type="button"
+                              className="button"
+                              onClick={() => {
+                                setKeepBlankCode(true);
+                                setField('codeBr', '');
+                              }}
+                            >
+                              Deixar em branco
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    {!(editing.codeLocked || editing.status === 'ativo') &&
+                      Array.isArray(br.availableGaps) &&
+                      br.availableGaps.length > 0 && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6, alignItems: 'center' }}>
+                          <small className="muted">Livres na fila:</small>
+                          {br.availableGaps.slice(0, 10).map((g: string) => (
+                            <button
+                              key={g}
+                              type="button"
+                              className="button"
+                              style={{ minHeight: 28, padding: '2px 9px', fontSize: 12 }}
+                              onClick={() => {
+                                setKeepBlankCode(false);
+                                setField('codeBr', g);
+                              }}
+                            >
+                              {g}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                  </div>
                   <label className="field">
                     <span>Tipo de informação (003)</span>
                     <select value={editing.informationType || 'Registro Inicial'} onChange={(e) => setField('informationType', e.target.value)}>
