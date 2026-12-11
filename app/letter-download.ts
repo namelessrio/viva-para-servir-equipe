@@ -93,12 +93,11 @@ function firstTwoNames(s?: string): string {
   return String(s || '').trim().split(/\s+/).filter(Boolean).slice(0, 2).join(' ') || 'Participante';
 }
 
-function headlineForVpsType(type?: string, sponsorRole = 'Padrinho'): string {
+function headlineForVpsType(type?: string, sponsorIsFem = false): string {
   const t = String(type || '').toLowerCase();
   if (t.includes('primeiro')) return 'Minha Primeira Carta';
   if (t.includes('agradecimento')) return 'Carta de Agradecimento';
-  if (t.includes('programada')) return `Carta para meu ${sponsorRole}`;
-  return `Carta para meu ${sponsorRole}`;
+  return sponsorIsFem ? 'Carta para minha Madrinha' : 'Carta para meu Padrinho';
 }
 
 async function embedAnyImage(pdf: any, att: VpsPdfPhotoAttachment) {
@@ -353,7 +352,7 @@ export async function buildVpsLetterPdfBytes(
   });
 
   // Warm editorial headline
-  const headline = headlineForVpsType(letterType, sponsorIsFem ? 'Madrinha' : 'Padrinho');
+  const headline = headlineForVpsType(letterType, sponsorIsFem);
   page.drawText(safeWinAnsi(headline), {
     x: cardX,
     y: H - 76,
@@ -362,9 +361,9 @@ export async function buildVpsLetterPdfBytes(
     color: purpleDeep,
   });
 
-  // Participant & Sponsor soft summary bar (airy rounded card, not rigid grid)
+  // Clean sponsor-only summary card + compact barcode (no participant sex/age clutter)
   const infoTop = H - 92;
-  const infoBottom = H - 156;
+  const infoBottom = H - 150;
   drawRoundedRect(page, {
     x: cardX,
     y: infoBottom,
@@ -376,35 +375,28 @@ export async function buildVpsLetterPdfBytes(
     borderWidth: 0.8,
   });
 
-  page.drawText(safeWinAnsi(participantName).slice(0, 44), {
-    x: cardX + 14,
-    y: infoTop - 19,
-    size: 10.5,
+  page.drawText(safeWinAnsi(sponsorLabel.toUpperCase()), {
+    x: cardX + 16,
+    y: infoTop - 20,
+    size: 7.8,
+    font: bold,
+    color: purpleMain,
+  });
+  page.drawText(safeWinAnsi(sponsorName).slice(0, 40), {
+    x: cardX + 16,
+    y: infoTop - 39,
+    size: 12.5,
     font: bold,
     color: purpleDeep,
-  });
-  page.drawText(safeWinAnsi(metaSub), {
-    x: cardX + 14,
-    y: infoTop - 32,
-    size: 8.2,
-    font,
-    color: muted,
-  });
-  page.drawText(safeWinAnsi(`Para: ${sponsorLabel} ${sponsorName}`).slice(0, 46), {
-    x: cardX + 14,
-    y: infoTop - 48,
-    size: 8.8,
-    font: bold,
-    color: ink,
   });
 
   // Compact barcode tucked gracefully on the right side of the info card
   const bcW = 104;
-  const bcX = cardX + (cardW - logoSize - 16) - bcW - 12;
-  drawVisualBarcode(page, code, bcX, infoBottom + 18, bcW, 18, purpleDeep);
+  const bcX = cardX + (cardW - logoSize - 16) - bcW - 14;
+  drawVisualBarcode(page, code, bcX, infoBottom + 20, bcW, 18, purpleDeep);
   page.drawText(safeWinAnsi(code), {
     x: bcX + Math.max(0, (bcW - font.widthOfTextAtSize(safeWinAnsi(code), 6.8)) / 2),
-    y: infoBottom + 8,
+    y: infoBottom + 9,
     size: 6.8,
     font,
     color: muted,
