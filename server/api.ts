@@ -11,7 +11,7 @@ import {can,isDirector,ownPerson,personView,formatKimono,projectState,profiles,v
 import {demonstration} from './demo';
 import {BR_DEFAULTS,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,nextBrCode,nextVpsCode,normalizeSex} from './br-registrations';
 import {healthStageLabel,isHealthCompletedStatus,nextVpsLetterCode,normalizeHealthStatus,normalizeVpsLetterType,resolveHealthStage} from './vps-letters';
-import {buildVpsLetterEmail,emailProviderStatus,sendExternalEmail} from './vps-email';
+import {buildVpsLetterEmail,emailProviderStatusAsync,sendExternalEmail} from './vps-email';
 import {canUseMailbox} from './mailbox';
 const db=()=>env.DB!;
 const stamp=()=>new Date().toISOString();
@@ -176,7 +176,7 @@ async function state(u:Actor,month=today().slice(0,7)){
   const gCount=(all.gifts||[]).filter((g:any)=>g.personId===p.id&&String(g.status||'').toLowerCase()!=='entregue'&&Boolean(String(g.pending||'').trim())).length;
   participantPendingSummary[p.id]={hasPending:lCount+hCount+puCount+gCount>0,letters:lCount,health:hCount,profileUpdate:puCount,gifts:gCount};
  }
- return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),participantTotals,participantPendingSummary,brRegistrations,profileUpdates,emailStatus:emailProviderStatus(),mailboxEnabled:canUseMailbox(u),...projected};
+ return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),participantTotals,participantPendingSummary,brRegistrations,profileUpdates,emailStatus:await emailProviderStatusAsync(),mailboxEnabled:canUseMailbox(u),...projected};
 }
 function exportRows(kind:string,s:any,start='',end='',group=''){
  const names=new Map(s.people.map((p:any)=>[p.id,p]));

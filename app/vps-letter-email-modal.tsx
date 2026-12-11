@@ -30,6 +30,7 @@ export default function VpsLetterEmailModal({
   busy,
   onUploadFile,
   onDownloadFile,
+  onOpenMailbox,
   onSaveDraft,
   onSend,
   onClose,
@@ -43,6 +44,7 @@ export default function VpsLetterEmailModal({
   busy: boolean;
   onUploadFile: (file: File, letterId: string) => Promise<void>;
   onDownloadFile?: (fileId: string) => Promise<void>;
+  onOpenMailbox?: () => void;
   onSaveDraft: (patch: Row) => Promise<any>;
   onSend: (payload: Row) => Promise<any>;
   onClose: () => void;
@@ -486,12 +488,18 @@ export default function VpsLetterEmailModal({
             </div>
 
             {!emailStatus?.configured && (
-              <div className="notice wide">
-                <Mail size={17} />
-                <span>
-                  Você já pode preencher, salvar, anexar fotos e baixar o PDF normalmente. Para o disparo automático por e-mail, basta cadastrar{' '}
-                  <code>SMTP_USER</code> e <code>SMTP_PASS</code> na Vercel.
+              <div className="notice wide" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flex: 1 }}>
+                  <Mail size={17} />
+                  <span>
+                    O e-mail ainda não está conectado. Conecte <strong>contato@vivaparaservir.com</strong> na aba <strong>E-mail</strong> para ativar o envio direto e o salvamento automático em <strong>Enviados</strong>.
+                  </span>
                 </span>
+                {onOpenMailbox && (
+                  <button type="button" className="button primary" style={{ minHeight: 36, padding: '6px 12px', fontSize: 13 }} onClick={onOpenMailbox}>
+                    Conectar e-mail agora
+                  </button>
+                )}
               </div>
             )}
 

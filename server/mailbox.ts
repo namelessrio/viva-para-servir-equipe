@@ -3,6 +3,7 @@ import { simpleParser } from 'mailparser';
 import nodemailer from 'nodemailer';
 import type { Actor } from './policy';
 import { isDirector } from './policy';
+import { resolveEffectiveTitanConfig } from './mail-config';
 
 export type MailboxFolderKey = 'INBOX' | 'SENT' | 'TRASH';
 
@@ -79,6 +80,135 @@ export function resolveMailboxAccounts(u: Actor): {
     accounts,
     defaultEmail: personalEmail || sharedEmail || 'contato@vivaparaservir.com',
   };
+}
+
+export async function resolveMailboxAccountsAsync(u: Actor): Promise<{
+  accounts: MailboxAccountConfig[];
+  defaultEmail: string;
+}> {
+  const base = resolveMailboxAccounts(u);
+  const accounts = [...base.accounts];
+  let defaultEmail = base.defaultEmail;
+
+  const stored = await resolveEffectiveTitanConfig();
+  if (stored && !accounts.some((a) => a.email.toLowerCase() === stored.email.toLowerCase())) {
+    accounts.push({
+      id: 'shared:contato',
+      label: `Projeto (${stored.email})`,
+      email: stored.email,
+      pass: stored.pass,
+      imapHost: stored.imapHost,
+      imapPort: stored.imapPort,
+      smtpHost: stored.smtpHost,
+      smtpPort: stored.smtpPort,
+      shared: true,
+    });
+    defaultEmail = stored.email;
+  }
+
+  return { accounts, defaultEmail };
+}
+
+export async function pickMailboxAccountAsync(
+  u: Actor,
+  requestedId?: string | null
+): Promise<MailboxAccountConfig | null> {
+  const { accounts } = await resolveMailboxAccountsAsync(u);
+  if (!accounts.length) return null;
+  if (requestedId) {
+    const match = accounts.find((a) => a.id === requestedId || a.email.toLowerCase() === requestedId.toLowerCase());
+    if (match) return match;
+  }
+  return accounts[0];
+}
+
+export async function testTitanConnection(cfg: {
+  email: string;
+  pass: string;
+  imapHost: string;
+  imapPort: number;
+  smtpHost: string;
+  smtpPort: number;
+}): Promise<{ ok: true } | { ok: false; stage: 'imap' | 'smtp'; error: string }> {
+  // 1. Test SMTP login
+  try {
+    const transporter = nodemailer.createTransport({
+      host: cfg.smtpHost,
+      port: cfg.smtpPort,
+      secure: cfg.smtpPort === 465,
+      auth: { user: cfg.email, pass: cfg.pass },
+      connectionTimeout: 15000,
+      greetingTimeout: 12000,
+    });
+    await transporter.verify();
+  } catch (err: any) {
+    const msg = String(err?.response || err?.message || '');
+    return {
+      ok: false,
+      stage: 'smtp',
+      error: /535|auth|credentials|invalid/i.test(msg)
+        ? 'Falha no login SMTP do Titan. Verifique o e-mail, a senha e se o acesso de aplicativos externos (IMAP/SMTP) está habilitado nas configurações do Titan Webmail.'
+        : `Não foi possível conectar ao SMTP (${cfg.smtpHost}:${cfg.smtpPort}): ${msg || 'erro de conexão'}`,
+    };
+  }
+
+  // 2. Test IMAP login
+  const client = new ImapFlow({
+    host: cfg.imapHost,
+    port: cfg.imapPort,
+    secure: cfg.imapPort === 993,
+    auth: { user: cfg.email, pass: cfg.pass },
+    logger: false,
+    connectionTimeout: 15000,
+    greetingTimeout: 12000,
+    socketTimeout: 20000,
+  });
+  try {
+    await client.connect();
+    await client.logout().catch(() => {});
+  } catch (err: any) {
+    const msg = String(err?.responseText || err?.message || '');
+    return {
+      ok: false,
+      stage: 'imap',
+      error: /auth|credentials|invalid|NO/i.test(msg)
+        ? 'SMTP funcionou, mas o IMAP do Titan recusou o acesso. Entre no Titan Webmail → Configurações → Ative "Acesso de aplicativos de terceiros (IMAP/POP)".'
+        : `Não foi possível conectar ao IMAP (${cfg.imapHost}:${cfg.imapPort}): ${msg || 'erro de conexão'}`,
+    };
+  }
+  return { ok: true };
+}
+
+export async function appendRawMessageToTitanSent(
+  account: Pick<MailboxAccountConfig, 'email' | 'pass' | 'imapHost' | 'imapPort'>,
+  mailOptions: Record<string, any>,
+  messageId?: string
+): Promise<boolean> {
+  try {
+    const rawBuilder = nodemailer.createTransport({ streamTransport: true, buffer: true });
+    const built = await rawBuilder.sendMail({ ...mailOptions, messageId: messageId || undefined });
+    if (!built.message || !Buffer.isBuffer(built.message)) return false;
+    const client = new ImapFlow({
+      host: account.imapHost,
+      port: account.imapPort,
+      secure: account.imapPort === 993,
+      auth: { user: account.email, pass: account.pass },
+      logger: false,
+      connectionTimeout: 15000,
+      greetingTimeout: 12000,
+      socketTimeout: 25000,
+    });
+    await client.connect();
+    try {
+      const folders = await resolveFolderMap(client);
+      await client.append(folders.SENT, built.message, ['\\Seen']);
+      return true;
+    } finally {
+      await client.logout().catch(() => {});
+    }
+  } catch {
+    return false;
+  }
 }
 
 export function pickMailboxAccount(u: Actor, requestedId?: string | null): MailboxAccountConfig | null {

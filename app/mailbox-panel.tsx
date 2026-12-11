@@ -103,12 +103,21 @@ function fmtBytes(n: number): string {
 export default function MailboxPanel({
   profile,
   onToast,
+  onConfigChanged,
 }: {
   profile: string;
   onToast: (msg: string) => void;
+  onConfigChanged?: () => Promise<void>;
 }) {
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [defaultEmail, setDefaultEmail] = useState('contato@vivaparaservir.com');
+  const [cfgEmail, setCfgEmail] = useState('contato@vivaparaservir.com');
+  const [cfgPass, setCfgPass] = useState('');
+  const [cfgImapHost, setCfgImapHost] = useState('imap.titan.email');
+  const [cfgSmtpHost, setCfgSmtpHost] = useState('smtp.titan.email');
+  const [savingCfg, setSavingCfg] = useState(false);
+  const [cfgError, setCfgError] = useState('');
+  const [showCfgPanel, setShowCfgPanel] = useState(false);
   const [accounts, setAccounts] = useState<AccountInfo[]>([]);
   const [activeAccountId, setActiveAccountId] = useState('');
   const [activeAccount, setActiveAccount] = useState<AccountInfo | null>(null);
@@ -334,52 +343,148 @@ export default function MailboxPanel({
     }
   }
 
-  if (configured === false) {
+  async function handleSaveConfig(e: React.FormEvent) {
+    e.preventDefault();
+    if (savingCfg) return;
+    setSavingCfg(true);
+    setCfgError('');
+    try {
+      const r = await fetch('/api/vps2/mailbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-vps-profile': profile },
+        body: JSON.stringify({
+          action: 'saveConfig',
+          email: cfgEmail.trim(),
+          pass: cfgPass,
+          imapHost: cfgImapHost.trim() || 'imap.titan.email',
+          imapPort: 993,
+          smtpHost: cfgSmtpHost.trim() || 'smtp.titan.email',
+          smtpPort: 465,
+        }),
+      });
+      const out = (await r.json().catch(() => ({}))) as any;
+      if (!r.ok) throw new Error(out.error || 'Não foi possível conectar ao Titan Email.');
+      setCfgPass('');
+      setShowCfgPanel(false);
+      onToast(`E-mail ${out.email} conectado! Caixa de entrada e envio das Cartas VPS ativados.`);
+      await onConfigChanged?.();
+      await fetchList({ page: 1 });
+    } catch (err: any) {
+      setCfgError(err?.message || 'Erro ao testar conexão com o Titan Email.');
+    } finally {
+      setSavingCfg(false);
+    }
+  }
+
+  async function handleDisconnect() {
+    if (!confirm('Desconectar a conta de e-mail salva?')) return;
+    try {
+      const r = await fetch('/api/vps2/mailbox', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-vps-profile': profile },
+        body: JSON.stringify({ action: 'disconnect' }),
+      });
+      if (!r.ok) throw new Error('Falha ao desconectar.');
+      setConfigured(false);
+      setShowCfgPanel(false);
+      setMessages([]);
+      setDetail(null);
+      setSelectedUid(null);
+      await onConfigChanged?.();
+      onToast('Conta de e-mail desconectada.');
+    } catch (err: any) {
+      onToast(err?.message || 'Erro ao desconectar.');
+    }
+  }
+
+  if (configured === false || showCfgPanel) {
     return (
       <section className="card mailbox-setup-card">
         <div className="section-head">
           <div>
-            <h2>Conectar e-mail institucional ({defaultEmail})</h2>
+            <h2>{configured ? 'Configuração da conta de e-mail' : 'Conectar Titan Email no aplicativo'}</h2>
             <p>
-              Acesso automático integrado para <strong>Daniel, Doje, Valéria e Bia</strong> via Titan Email (IMAP/SMTP).
+              Conecte <strong>contato@vivaparaservir.com</strong> uma única vez: ativa a <strong>Caixa de Entrada / Enviados</strong> aqui e também o envio automático das <strong>Cartas VPS</strong> (salvando tudo em Enviados).
             </p>
           </div>
-          <span className="badge amber">Aguardando senha na Vercel</span>
+          {configured && (
+            <button type="button" className="button" onClick={() => setShowCfgPanel(false)}>
+              Voltar para a caixa
+            </button>
+          )}
         </div>
+
         <div className="notice" style={{ marginBottom: 16 }}>
           <ShieldCheck size={19} />
           <span>
-            As credenciais nunca ficam no código: assim que você cadastrar <code>SMTP_USER</code> e <code>SMTP_PASS</code> nas
-            variáveis de ambiente da Vercel, a caixa <strong>{defaultEmail}</strong> abre automaticamente aqui dentro para os 4 usuários — e o envio das Cartas VPS também ativa junto.
+            A senha é testada ao vivo no servidor (IMAP + SMTP do Titan) e salva criptografada (AES-256) no banco do projeto — nunca fica visível no navegador.
+            Antes de conectar, confira no{' '}
+            <a href="https://app.titan.email" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline', fontWeight: 700 }}>
+              Titan Webmail
+            </a>{' '}
+            se <em>Configurações → Acesso por aplicativos de terceiros (IMAP/POP)</em> está ativado.
           </span>
         </div>
-        <ol className="mailbox-setup-steps">
-          <li>
-            <strong>1. Habilitar IMAP/SMTP no Titan:</strong> acesse o webmail do Titan em{' '}
-            <a href="https://app.titan.email" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'underline' }}>
-              app.titan.email
-            </a>{' '}
-            → <em>Configurações → Habilitar acesso de aplicativos de terceiros (IMAP/SMTP)</em>.
-          </li>
-          <li>
-            <strong>2. Adicionar credenciais na Vercel</strong> (projeto <code>viva-para-servir-equipe</code> → Settings → Environment Variables):
-            <div className="mailbox-env-box">
-              <code>SMTP_USER = contato@vivaparaservir.com</code>
-              <code>SMTP_PASS = [senha do e-mail contato@vivaparaservir.com]</code>
+
+        <form onSubmit={handleSaveConfig} className="form-grid" style={{ maxWidth: 640 }}>
+          <label className="field wide">
+            <span>E-mail institucional (Titan) *</span>
+            <input
+              type="email"
+              required
+              value={cfgEmail}
+              onChange={(e) => setCfgEmail(e.target.value)}
+              placeholder="contato@vivaparaservir.com"
+            />
+          </label>
+          <label className="field wide">
+            <span>Senha da conta de e-mail *</span>
+            <input
+              type="password"
+              required
+              autoComplete="current-password"
+              value={cfgPass}
+              onChange={(e) => setCfgPass(e.target.value)}
+              placeholder="Digite a senha do e-mail contato@vivaparaservir.com"
+            />
+          </label>
+          <details className="wide" style={{ fontSize: 13 }}>
+            <summary style={{ cursor: 'pointer', fontWeight: 600, color: 'var(--muted)' }}>
+              Servidores Titan (já preenchidos automaticamente)
+            </summary>
+            <div className="form-grid" style={{ marginTop: 10 }}>
+              <label className="field">
+                <span>Servidor IMAP (porta 993 SSL)</span>
+                <input type="text" value={cfgImapHost} onChange={(e) => setCfgImapHost(e.target.value)} />
+              </label>
+              <label className="field">
+                <span>Servidor SMTP (porta 465 SSL)</span>
+                <input type="text" value={cfgSmtpHost} onChange={(e) => setCfgSmtpHost(e.target.value)} />
+              </label>
             </div>
-            <small className="muted">
-              No futuro, para caixas individuais por pessoa, basta adicionar <code>MAIL_USER_DANIEL</code> / <code>MAIL_PASS_DANIEL</code> (ou <code>DOJE</code>, <code>VALERIA</code>, <code>BIA</code>).
-            </small>
-          </li>
-        </ol>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginTop: 18 }}>
-          <button type="button" className="button primary" onClick={() => fetchList()}>
-            <RefreshCw size={16} /> Testar conexão agora
-          </button>
-          <a className="button" href="https://app.titan.email" target="_blank" rel="noopener noreferrer">
-            <ExternalLink size={16} /> Abrir Titan Webmail em nova aba
-          </a>
-        </div>
+          </details>
+
+          {cfgError && (
+            <div role="alert" className="notice error wide">
+              {cfgError}
+            </div>
+          )}
+
+          <div className="modal-actions wide" style={{ justifyContent: 'flex-start' }}>
+            <button type="submit" className="button primary" disabled={savingCfg}>
+              {savingCfg ? <Loader2 size={16} className="spin" /> : <ShieldCheck size={16} />}
+              {savingCfg ? 'Testando IMAP e SMTP no Titan…' : 'Testar e conectar Titan Email'}
+            </button>
+            <a className="button" href="https://app.titan.email" target="_blank" rel="noopener noreferrer">
+              <ExternalLink size={15} /> Abrir Titan Webmail
+            </a>
+            {configured && (
+              <button type="button" className="button danger" onClick={handleDisconnect}>
+                Desconectar conta
+              </button>
+            )}
+          </div>
+        </form>
       </section>
     );
   }
@@ -415,6 +520,9 @@ export default function MailboxPanel({
           )}
         </div>
         <div className="mailbox-top-actions">
+          <button type="button" className="button" onClick={() => setShowCfgPanel(true)}>
+            Configurar conta
+          </button>
           <button type="button" className="button" disabled={loadingList} onClick={() => fetchList()}>
             <RefreshCw size={15} className={loadingList ? 'spin' : ''} /> Atualizar
           </button>

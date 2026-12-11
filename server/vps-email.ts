@@ -1,4 +1,6 @@
 import { VPS_EMAIL_BRAND, buildVpsLetterEmail, type VpsEmailAttachment } from './vps-email-templates';
+import { resolveEffectiveTitanConfig } from './mail-config';
+import { appendRawMessageToTitanSent } from './mailbox';
 
 export { VPS_EMAIL_BRAND, buildVpsLetterEmail };
 export type { VpsEmailAttachment };
@@ -25,6 +27,22 @@ export function emailProviderStatus(): {
   return { configured: false, provider: 'none', from };
 }
 
+export async function emailProviderStatusAsync(): Promise<{
+  configured: boolean;
+  provider: 'smtp' | 'resend' | 'bridge' | 'none';
+  from: string;
+}> {
+  const titan = await resolveEffectiveTitanConfig();
+  if (titan) {
+    const from =
+      process.env.VPS_MAIL_FROM ||
+      process.env.SMTP_FROM ||
+      `${VPS_EMAIL_BRAND.projectName} <${titan.email}>`;
+    return { configured: true, provider: 'smtp', from };
+  }
+  return emailProviderStatus();
+}
+
 export async function sendExternalEmail(input: {
   to: string;
   subject: string;
@@ -32,35 +50,45 @@ export async function sendExternalEmail(input: {
   html: string;
   replyTo?: string;
   attachments?: VpsEmailAttachment[];
-}): Promise<{ ok: true; provider: string; messageId?: string } | { ok: false; configured: boolean; error: string }> {
-  const status = emailProviderStatus();
+}): Promise<
+  | { ok: true; provider: string; messageId?: string; savedToSent?: boolean }
+  | { ok: false; configured: boolean; error: string }
+> {
+  const status = await emailProviderStatusAsync();
   if (!status.configured) {
     return {
       ok: false,
       configured: false,
       error:
-        'O servidor de e-mail ainda precisa da credencial na Vercel (configure SMTP_USER + SMTP_PASS do e-mail contato@vivaparaservir.com ou RESEND_API_KEY).',
+        'O e-mail ainda não foi conectado. Abra a aba "E-mail" no menu lateral, informe a senha de contato@vivaparaservir.com e clique em "Testar e conectar" — depois volte aqui e envie a carta!',
     };
   }
 
   const from = status.from.includes('<') ? status.from : `${VPS_EMAIL_BRAND.projectName} <${status.from}>`;
-  const replyTo = input.replyTo || VPS_EMAIL_BRAND.contactEmail;
 
   if (status.provider === 'smtp') {
+    const titan = await resolveEffectiveTitanConfig();
+    if (!titan) {
+      return {
+        ok: false,
+        configured: false,
+        error: 'Credenciais SMTP do Titan não encontradas. Conecte sua conta na aba "E-mail".',
+      };
+    }
+    const replyTo = input.replyTo || titan.email || VPS_EMAIL_BRAND.contactEmail;
     const nodemailer = await import('nodemailer');
-    const host = process.env.SMTP_HOST || 'smtp.titan.email';
-    const port = Number(process.env.SMTP_PORT || 465);
-    const secure = process.env.SMTP_SECURE ? process.env.SMTP_SECURE === 'true' : port === 465;
     const transporter = nodemailer.default.createTransport({
-      host,
-      port,
-      secure,
+      host: titan.smtpHost,
+      port: titan.smtpPort,
+      secure: titan.smtpPort === 465,
       auth: {
-        user: process.env.SMTP_USER,
-        pass: process.env.SMTP_PASS,
+        user: titan.email,
+        pass: titan.pass,
       },
+      connectionTimeout: 15000,
+      greetingTimeout: 12000,
     });
-    const info = await transporter.sendMail({
+    const mailOptions = {
       from,
       to: input.to,
       replyTo,
@@ -72,9 +100,15 @@ export async function sendExternalEmail(input: {
         content: Buffer.from(a.contentBase64, 'base64'),
         contentType: a.contentType,
       })),
-    });
-    return { ok: true, provider: 'smtp', messageId: info.messageId };
+    };
+    const info = await transporter.sendMail(mailOptions);
+
+    // Save exact copy (including PDF/photo attachment!) in Titan Sent folder so it shows up in Enviados
+    const savedToSent = await appendRawMessageToTitanSent(titan, mailOptions, info.messageId);
+    return { ok: true, provider: 'smtp', messageId: info.messageId, savedToSent };
   }
+
+  const replyTo = input.replyTo || VPS_EMAIL_BRAND.contactEmail;
 
   if (status.provider === 'resend') {
     const res = await fetch('https://api.resend.com/emails', {
