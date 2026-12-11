@@ -578,6 +578,10 @@ tbody tr{transition:background .14s ease}
 .vps-type-card.active{border-color:var(--violet);background:rgba(103,67,162,.09);box-shadow:0 0 0 1px var(--violet)}
 .vps-type-card strong{font-size:14px;line-height:1.25;color:var(--ink)}
 .vps-type-card small{font-size:12px;line-height:1.35;color:var(--muted)}
+.vps-pdf-attachments-box{padding:12px 14px;border-radius:12px;border:1.5px dashed rgba(103,67,162,.32);background:rgba(103,67,162,.04)}
+.vps-att-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:10px;border:1px solid var(--line);background:var(--panel)}
+:root[data-theme="dark"] .vps-pdf-attachments-box{background:#1f1f26;border-color:rgba(157,118,242,.38)}
+:root[data-theme="dark"] .vps-att-item{background:#24242c;border-color:#34343f}
 :root[data-theme="dark"] .vps-type-card{background:#23232a;border-color:#34343f}
 :root[data-theme="dark"] .vps-type-card:hover{border-color:#9d76f2}
 :root[data-theme="dark"] .vps-type-card.active{background:rgba(157,118,242,.2);border-color:#9d76f2;box-shadow:0 0 0 1px #9d76f2}

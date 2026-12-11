@@ -1,5 +1,12 @@
 import { download, documentHTML, escapeHTML } from './spreadsheets';
 
+export interface VpsPdfPhotoAttachment {
+  bytes: Uint8Array;
+  mime: string;
+  name?: string;
+  caption?: string;
+}
+
 function safeWinAnsi(text: any): string {
   return String(text ?? '')
     .replace(/[“”«»]/g, '"')
@@ -8,6 +15,49 @@ function safeWinAnsi(text: any): string {
     .replace(/…/g, '...')
     .replace(/•/g, '·')
     .replace(/[^\u0020-\u007e\u00a0-\u00ff\n]/g, ' ');
+}
+
+/**
+ * Draws a crisp rounded rectangle in pdf-lib (using SVG path in top-down coordinates).
+ * Note: pdf-lib's drawSvgPath treats (x, y) as top-left of the SVG coordinate system,
+ * with +y going DOWN, so we convert from bottom-left (x, y, w, h) to top-left (x, y + h).
+ */
+function drawRoundedRect(
+  page: any,
+  opts: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    radius: number;
+    color?: any;
+    borderColor?: any;
+    borderWidth?: number;
+    opacity?: number;
+  }
+) {
+  const { x, y, width: w, height: h, color, borderColor, borderWidth, opacity } = opts;
+  const r = Math.min(opts.radius, w / 2, h / 2);
+  const path = [
+    `M ${r} 0`,
+    `L ${w - r} 0`,
+    `Q ${w} 0 ${w} ${r}`,
+    `L ${w} ${h - r}`,
+    `Q ${w} ${h} ${w - r} ${h}`,
+    `L ${r} ${h}`,
+    `Q 0 ${h} 0 ${h - r}`,
+    `L 0 ${r}`,
+    `Q 0 0 ${r} 0`,
+    'Z',
+  ].join(' ');
+  page.drawSvgPath(path, {
+    x,
+    y: y + h,
+    color,
+    borderColor,
+    borderWidth,
+    opacity,
+  });
 }
 
 function drawVisualBarcode(page: any, code: string, x: number, y: number, width: number, height: number, color: any) {
@@ -21,7 +71,7 @@ function drawVisualBarcode(page: any, code: string, x: number, y: number, width:
   const unit = width / bits.length;
   for (let i = 0; i < bits.length; i++) {
     if (bits[i]) {
-      page.drawRectangle({ x: x + i * unit, y, width: Math.max(0.7, unit * 0.92), height, color });
+      page.drawRectangle({ x: x + i * unit, y, width: Math.max(0.65, unit * 0.88), height, color });
     }
   }
 }
@@ -41,46 +91,96 @@ function firstWord(s?: string): string {
 
 function headlineForVpsType(type?: string, sponsorRole = 'Padrinho'): string {
   const t = String(type || '').toLowerCase();
-  if (t.includes('primeiro')) return `Minha Primeira Carta`;
-  if (t.includes('agradecimento')) return `Carta de Agradecimento`;
+  if (t.includes('primeiro')) return 'Minha Primeira Carta';
+  if (t.includes('agradecimento')) return 'Carta de Agradecimento';
   if (t.includes('programada')) return `Carta para meu ${sponsorRole}`;
   return `Carta para meu ${sponsorRole}`;
+}
+
+async function embedAnyImage(pdf: any, att: VpsPdfPhotoAttachment) {
+  const mime = String(att.mime || '').toLowerCase();
+  const b = att.bytes;
+  // Detect PNG magic bytes (89 50 4E 47) or JPEG magic bytes (FF D8 FF)
+  const isPng = mime.includes('png') || (b.length > 4 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47);
+  const isJpg = mime.includes('jpeg') || mime.includes('jpg') || (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff);
+  if (isPng) return pdf.embedPng(b);
+  if (isJpg) return pdf.embedJpg(b);
+
+  // Browser fallback (e.g. WebP) -> convert via canvas to JPEG
+  if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+    const blob = new Blob([new Uint8Array(b)], { type: mime || 'image/jpeg' });
+    const url = URL.createObjectURL(blob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Não foi possível converter imagem anexada.'));
+        el.src = url;
+      });
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+        const raw = atob(dataUrl.split(',')[1] || '');
+        const out = new Uint8Array(raw.length);
+        for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+        return pdf.embedJpg(out);
+      }
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  return null;
 }
 
 export async function buildVpsLetterPdfBytes(
   letter: any,
   person: any,
   sponsor: any,
-  options?: { blank?: boolean; bodyOverride?: string; verse?: string }
+  options?: {
+    blank?: boolean;
+    bodyOverride?: string;
+    verse?: string;
+    attachments?: VpsPdfPhotoAttachment[];
+    logoBytes?: Uint8Array;
+  }
 ): Promise<{ bytes: Uint8Array; filename: string; code: string }> {
   const code = letter.letterCode || 'CARTA-' + letter.id;
-  const logo = new Uint8Array(await (await fetch('/vps-logo.png')).arrayBuffer());
+  const logo = options?.logoBytes || new Uint8Array(await (await fetch('/vps-logo.png')).arrayBuffer());
   const { PDFDocument, StandardFonts, rgb } = await import('pdf-lib');
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const italic = await pdf.embedFont(StandardFonts.HelveticaOblique);
+  const serifBold = await pdf.embedFont(StandardFonts.TimesRomanBold);
+  const serifItalic = await pdf.embedFont(StandardFonts.TimesRomanItalic);
   const logoImg = await pdf.embedPng(logo);
 
   const W = 595.28;
   const H = 841.89;
-  const M = 28;
+  const M = 32;
 
-  // Purple Palette (Youth / Adolescent Editorial — inspired by BR structure, VPS purple identity)
-  const purpleDeep = rgb(0.32, 0.16, 0.56);
-  const purpleMain = rgb(0.42, 0.25, 0.68);
-  const purpleAccent = rgb(0.55, 0.37, 0.84);
-  const frameLav = rgb(0.925, 0.905, 0.965);
-  const softTint = rgb(0.972, 0.962, 0.992);
-  const lineRule = rgb(0.84, 0.79, 0.92);
-  const ink = rgb(0.15, 0.13, 0.21);
-  const muted = rgb(0.42, 0.38, 0.5);
+  // Soft, warm modern purple stationery palette (clean & inviting, never stiff)
+  const purpleDeep = rgb(0.31, 0.17, 0.53);
+  const purpleMain = rgb(0.45, 0.27, 0.72);
+  const purpleSoft = rgb(0.64, 0.5, 0.86);
+  const purpleMist = rgb(0.96, 0.945, 0.985);
+  const purplePill = rgb(0.92, 0.885, 0.975);
+  const warmBg = rgb(0.992, 0.988, 0.997);
+  const lineSoft = rgb(0.875, 0.84, 0.935);
+  const ruleDot = rgb(0.86, 0.825, 0.925);
+  const ink = rgb(0.18, 0.14, 0.25);
+  const muted = rgb(0.46, 0.41, 0.54);
   const white = rgb(1, 1, 1);
 
   const participantCode = person?.codeVps || person?.codeBr || 'VPS';
   const participantName = person?.name || 'Participante';
   const sponsorName = sponsor?.name || 'Padrinho / Madrinha';
-  const sponsorCode = sponsor?.code || sponsor?.sponsorCode || (sponsor?.id ? String(sponsor.id).slice(0, 8).toUpperCase() : 'VPS-PAD');
   const sponsorFirst = firstWord(sponsor?.name);
   const sponsorIsFem =
     Boolean(sponsorFirst) &&
@@ -89,7 +189,7 @@ export async function buildVpsLetterPdfBytes(
   const sponsorLabel = sponsor?.name ? (sponsorIsFem ? 'Madrinha' : 'Padrinho') : 'Padrinho / Madrinha';
   const sexLabel = person?.sex && person.sex !== 'não informado' ? person.sex.charAt(0).toUpperCase() + person.sex.slice(1) : '';
   const ageLabel = calcAgeLabel(person?.birth);
-  const metaSub = [sexLabel, ageLabel, 'Programa VPS'].filter(Boolean).join(' · ');
+  const metaSub = [participantCode, sexLabel, ageLabel].filter(Boolean).join(' · ');
   const letterType = letter.type || 'Carta de Relacionamento';
   const todayBr = new Date().toLocaleDateString('pt-BR');
   const dateFilled = options?.blank ? '' : letter.day ? String(letter.day).split('-').reverse().join('/') : todayBr;
@@ -97,13 +197,26 @@ export async function buildVpsLetterPdfBytes(
   const bodyText = options?.blank ? '' : String(options?.bodyOverride ?? letter.body ?? '').trim();
   const verseText = options?.blank ? '' : String(options?.verse ?? letter.verse ?? '').trim();
 
-  const innerX = M + 22;
-  const innerW = W - M * 2 - 36;
-  const textMaxW = innerW - 38;
-  const bodySize = 11;
-  const lineSpacing = 22;
+  // Embed any attached photos ahead of time so we know exact total page count
+  const embeddedPhotos: Array<{ img: any; name: string; caption?: string }> = [];
+  if (!options?.blank && Array.isArray(options?.attachments) && options.attachments.length > 0) {
+    for (const att of options.attachments) {
+      try {
+        const img = await embedAnyImage(pdf, att);
+        if (img) embeddedPhotos.push({ img, name: att.name || 'Foto anexada', caption: att.caption });
+      } catch {
+        // Skip unreadable image silently
+      }
+    }
+  }
 
-  // Wrap text into lines ahead of time so we know exact page count
+  const cardX = M + 18;
+  const cardW = W - M * 2 - 22;
+  const textMaxW = cardW - 44;
+  const bodySize = 11.2;
+  const lineSpacing = 22.5;
+
+  // Word-wrap letter body
   const wrappedLines: string[] = [];
   if (bodyText) {
     for (const para of safeWinAnsi(bodyText).split('\n')) {
@@ -125,28 +238,48 @@ export async function buildVpsLetterPdfBytes(
     }
   }
 
-  const page1CardTop = H - 108 - 70;
-  const page1CardBottom = 178;
+  const page1CardTop = H - 188;
+  const page1CardBottom = 172;
   const page1FirstLineY = page1CardTop - 52;
-  const page1Lines = Math.floor((page1FirstLineY - (page1CardBottom + 24)) / lineSpacing) + 1;
+  const page1Lines = Math.floor((page1FirstLineY - (page1CardBottom + 28)) / lineSpacing) + 1;
 
-  const extraLinesPerPage = 27;
+  const extraLinesPerPage = 26;
   const overflowCount = Math.max(0, wrappedLines.length - page1Lines);
-  const totalPages = 1 + Math.ceil(overflowCount / extraLinesPerPage);
+  const textPageCount = 1 + Math.ceil(overflowCount / extraLinesPerPage);
+  const photoPageCount = embeddedPhotos.length > 0 ? Math.ceil(embeddedPhotos.length / 2) : 0;
+  const totalPages = textPageCount + photoPageCount;
+
+  const drawSoftBackdrop = (p: any) => {
+    // Gentle warm page base
+    p.drawRectangle({ x: 0, y: 0, width: W, height: H, color: warmBg });
+    // Soft organic circles in top-right & bottom-left corners (whisper-subtle, modern stationery touch)
+    p.drawCircle({ x: W - 26, y: H - 24, size: 118, color: purpleMist, opacity: 0.9 });
+    p.drawCircle({ x: W - 78, y: H - 6, size: 58, color: purplePill, opacity: 0.45 });
+    p.drawCircle({ x: 24, y: 38, size: 74, color: purpleMist, opacity: 0.7 });
+    // Soft rounded left vertical bookmark accent (modern echo of BR stripe, purple tones)
+    drawRoundedRect(p, { x: M - 4, y: 58, width: 7, height: H - 180, radius: 3.5, color: purpleMain });
+    drawRoundedRect(p, { x: M + 5, y: 84, width: 2.5, height: H - 232, radius: 1.25, color: purpleSoft, opacity: 0.55 });
+  };
 
   const drawFooter = (p: any, pageNum: number) => {
-    p.drawImage(logoImg, { x: M, y: 14, width: 24, height: 24 });
-    p.drawText(safeWinAnsi(`Projeto Viva para Servir · Programa VPS · ${code}`), {
-      x: M + 30,
-      y: 24,
-      size: 8.5,
+    p.drawLine({
+      start: { x: M, y: 44 },
+      end: { x: W - M, y: 44 },
+      thickness: 0.6,
+      color: lineSoft,
+    });
+    p.drawImage(logoImg, { x: M, y: 14, width: 22, height: 22 });
+    p.drawText(safeWinAnsi(`Projeto Viva para Servir · Canapi, Alagoas`), {
+      x: M + 28,
+      y: 25,
+      size: 8.2,
       font: bold,
       color: purpleDeep,
     });
-    p.drawText('Primeira Igreja Batista em Canapi - AL · vivaparaservir.com', {
-      x: M + 30,
-      y: 14,
-      size: 7.5,
+    p.drawText(safeWinAnsi(`vivaparaservir.com · ${code}`), {
+      x: M + 28,
+      y: 15,
+      size: 7.4,
       font,
       color: muted,
     });
@@ -162,147 +295,172 @@ export async function buildVpsLetterPdfBytes(
 
   // === PAGE 1 ===
   const page = pdf.addPage([W, H]);
-  const headerBottom = H - 102;
+  drawSoftBackdrop(page);
 
-  // Top-left metadata
-  page.drawText(safeWinAnsi(`${sponsorCode} · ${sponsorLabel}: ${sponsorName}`).slice(0, 48), {
-    x: M + 4,
-    y: H - 30,
-    size: 9.5,
-    font: bold,
-    color: ink,
+  // Top-right: TRANSPARENT logo floating cleanly (no solid box, no "Programa VPS" label!)
+  const logoSize = 68;
+  page.drawImage(logoImg, {
+    x: W - M - logoSize - 2,
+    y: H - 96,
+    width: logoSize,
+    height: logoSize,
   });
-  page.drawText(safeWinAnsi(`${participantCode} - ${participantName}`).slice(0, 48), {
-    x: M + 4,
-    y: H - 45,
-    size: 9.5,
+
+  // Top-left: Soft participant & sponsor info block + letter code & subtle barcode
+  // Pill tag for letter type
+  const typeTag = safeWinAnsi(letterType.toUpperCase());
+  const typeTagW = bold.widthOfTextAtSize(typeTag, 7.6) + 18;
+  drawRoundedRect(page, {
+    x: cardX,
+    y: H - 46,
+    width: typeTagW,
+    height: 17,
+    radius: 8.5,
+    color: purplePill,
+  });
+  page.drawText(typeTag, {
+    x: cardX + 9,
+    y: H - 40.5,
+    size: 7.6,
     font: bold,
     color: purpleDeep,
   });
-  page.drawText(safeWinAnsi(metaSub), {
-    x: M + 4,
-    y: H - 59,
-    size: 8.5,
-    font,
-    color: muted,
+
+  // Code pill right beside type tag (keeps letter code clearly visible!)
+  const codeTag = safeWinAnsi(code);
+  const codeTagW = bold.widthOfTextAtSize(codeTag, 7.8) + 16;
+  drawRoundedRect(page, {
+    x: cardX + typeTagW + 8,
+    y: H - 46,
+    width: codeTagW,
+    height: 17,
+    radius: 8.5,
+    color: white,
+    borderColor: lineSoft,
+    borderWidth: 0.8,
   });
-  page.drawText(safeWinAnsi(`Tipo: ${letterType}`), {
-    x: M + 4,
-    y: H - 74,
-    size: 8.5,
+  page.drawText(codeTag, {
+    x: cardX + typeTagW + 16,
+    y: H - 40.5,
+    size: 7.8,
     font: bold,
     color: purpleMain,
   });
 
-  // Top-center barcode + code
-  const bcX = 292;
-  page.drawText(safeWinAnsi(`CÓDIGO: ${code}`), {
-    x: bcX,
-    y: H - 30,
-    size: 8.5,
+  // Warm editorial headline
+  const headline = headlineForVpsType(letterType, sponsorIsFem ? 'Madrinha' : 'Padrinho');
+  page.drawText(safeWinAnsi(headline), {
+    x: cardX,
+    y: H - 76,
+    size: 22,
+    font: serifBold,
+    color: purpleDeep,
+  });
+
+  // Participant & Sponsor soft summary bar (airy rounded card, not rigid grid)
+  const infoTop = H - 92;
+  const infoBottom = H - 156;
+  drawRoundedRect(page, {
+    x: cardX,
+    y: infoBottom,
+    width: cardW - logoSize - 16,
+    height: infoTop - infoBottom,
+    radius: 12,
+    color: white,
+    borderColor: lineSoft,
+    borderWidth: 0.8,
+  });
+
+  page.drawText(safeWinAnsi(participantName).slice(0, 44), {
+    x: cardX + 14,
+    y: infoTop - 19,
+    size: 10.5,
+    font: bold,
+    color: purpleDeep,
+  });
+  page.drawText(safeWinAnsi(metaSub), {
+    x: cardX + 14,
+    y: infoTop - 32,
+    size: 8.2,
+    font,
+    color: muted,
+  });
+  page.drawText(safeWinAnsi(`Para: ${sponsorLabel} ${sponsorName}`).slice(0, 46), {
+    x: cardX + 14,
+    y: infoTop - 48,
+    size: 8.8,
     font: bold,
     color: ink,
   });
-  drawVisualBarcode(page, code, bcX, H - 64, 152, 24, ink);
-  page.drawText(safeWinAnsi(`${code} · ${dateFilled || todayBr}`), {
-    x: bcX,
-    y: H - 77,
-    size: 7.5,
+
+  // Compact barcode tucked gracefully on the right side of the info card
+  const bcW = 104;
+  const bcX = cardX + (cardW - logoSize - 16) - bcW - 12;
+  drawVisualBarcode(page, code, bcX, infoBottom + 18, bcW, 18, purpleDeep);
+  page.drawText(safeWinAnsi(code), {
+    x: bcX + Math.max(0, (bcW - font.widthOfTextAtSize(safeWinAnsi(code), 6.8)) / 2),
+    y: infoBottom + 8,
+    size: 6.8,
     font,
     color: muted,
   });
 
-  // Top-right PURPLE geometric badge with VPS logo (replaces BR Compassion blue square)
-  const badgeW = 94;
-  const badgeH = 74;
-  const badgeX = W - M - badgeW;
-  const badgeY = H - 88;
-  page.drawRectangle({ x: badgeX, y: badgeY, width: badgeW, height: badgeH, color: purpleDeep });
-  page.drawRectangle({ x: badgeX, y: badgeY, width: 6, height: badgeH, color: purpleAccent });
-  page.drawRectangle({ x: badgeX + badgeW - 14, y: badgeY + badgeH - 14, width: 14, height: 14, color: purpleMain });
-  page.drawRectangle({ x: badgeX + 19, y: badgeY + 14, width: 56, height: 50, color: white });
-  page.drawImage(logoImg, { x: badgeX + 24, y: badgeY + 16, width: 46, height: 46 });
-  page.drawText('PROGRAMA VPS', {
-    x: badgeX + 16,
-    y: badgeY + 4,
-    size: 7,
-    font: bold,
-    color: rgb(0.9, 0.85, 0.99),
+  // Date & Canapi location line right above the writing card
+  const locDate = dateFilled
+    ? `Canapi, AL · ${dateFilled}`
+    : 'Canapi, AL · _____ / _____ / ________';
+  page.drawText(safeWinAnsi(locDate), {
+    x: cardX + cardW - font.widthOfTextAtSize(safeWinAnsi(locDate), 9),
+    y: page1CardTop + 10,
+    size: 9,
+    font: italic,
+    color: muted,
   });
 
-  // Lavender outer frame + left purple stripe
-  const frameTop = headerBottom - 6;
-  const frameBottom = 46;
-  const frameH = frameTop - frameBottom;
-  page.drawRectangle({ x: M, y: frameBottom, width: W - M * 2, height: frameH, color: frameLav });
-  page.drawRectangle({ x: M, y: frameBottom, width: 8, height: frameH, color: purpleMain });
-
-  // Title header inside frame
-  const titleY = frameTop - 36;
-  page.drawText(safeWinAnsi(letterType.toUpperCase()), {
-    x: innerX,
-    y: titleY + 12,
-    size: 8.5,
-    font: bold,
-    color: purpleAccent,
-  });
-  const headline = headlineForVpsType(letterType, sponsorIsFem ? 'Madrinha' : 'Padrinho');
-  page.drawText(safeWinAnsi(headline), {
-    x: innerX,
-    y: titleY - 8,
-    size: 19,
-    font: bold,
-    color: purpleDeep,
-  });
-  const dateText = dateFilled ? `Data: ${dateFilled}` : 'Data: _____ / _____ / ________';
-  page.drawText(safeWinAnsi(dateText), {
-    x: innerX + innerW - font.widthOfTextAtSize(safeWinAnsi(dateText), 9.5),
-    y: titleY - 4,
-    size: 9.5,
-    font: bold,
-    color: ink,
-  });
-  page.drawRectangle({ x: innerX, y: titleY - 20, width: 64, height: 3, color: purpleMain });
-  page.drawRectangle({ x: innerX + 68, y: titleY - 20, width: 18, height: 3, color: purpleAccent });
-
-  // Main white writing card with left purple accent stripe
-  const cardTop = titleY - 34;
-  const cardH = cardTop - page1CardBottom;
-  page.drawRectangle({
-    x: innerX,
+  // Main rounded white writing card
+  drawRoundedRect(page, {
+    x: cardX,
     y: page1CardBottom,
-    width: innerW,
-    height: cardH,
+    width: cardW,
+    height: page1CardTop - page1CardBottom,
+    radius: 14,
     color: white,
-    borderColor: lineRule,
-    borderWidth: 1,
+    borderColor: lineSoft,
+    borderWidth: 0.9,
   });
-  page.drawRectangle({ x: innerX, y: page1CardBottom, width: 4.5, height: cardH, color: purpleMain });
+  // Soft lavender inner top bar accent
+  drawRoundedRect(page, {
+    x: cardX + 18,
+    y: page1CardTop - 4,
+    width: 72,
+    height: 3.5,
+    radius: 1.75,
+    color: purpleMain,
+  });
 
-  const greetY = cardTop - 26;
   const greeting = sponsorFirst
     ? `Olá, ${sponsorIsFem ? 'querida madrinha' : 'querido padrinho'} ${sponsorFirst}!`
     : 'Olá, querido(a) padrinho / madrinha,';
   page.drawText(safeWinAnsi(greeting), {
-    x: innerX + 18,
-    y: greetY,
-    size: 11.5,
-    font: bold,
+    x: cardX + 22,
+    y: page1CardTop - 28,
+    size: 12,
+    font: serifItalic,
     color: purpleDeep,
   });
 
-  // Ruled lines + page 1 text
+  // Soft writing lines + body text
   for (let i = 0; i < page1Lines; i++) {
     const ly = page1FirstLineY - i * lineSpacing;
     page.drawLine({
-      start: { x: innerX + 18, y: ly - 4 },
-      end: { x: innerX + innerW - 18, y: ly - 4 },
-      thickness: 0.6,
-      color: lineRule,
+      start: { x: cardX + 22, y: ly - 5 },
+      end: { x: cardX + cardW - 22, y: ly - 5 },
+      thickness: 0.45,
+      color: ruleDot,
     });
     if (wrappedLines[i]) {
       page.drawText(wrappedLines[i], {
-        x: innerX + 18,
+        x: cardX + 22,
         y: ly,
         size: bodySize,
         font,
@@ -311,110 +469,255 @@ export async function buildVpsLetterPdfBytes(
     }
   }
 
-  if (totalPages === 1) {
+  if (textPageCount === 1) {
     const sigText = bodyText
-      ? `Com carinho, ${participantName} · ${participantCode}`
-      : 'Assinatura do participante: _______________________________________';
+      ? `Com carinho, ${participantName}`
+      : 'Com carinho, ___________________________________________';
     page.drawText(safeWinAnsi(sigText), {
-      x: innerX + 18,
-      y: page1CardBottom + 10,
-      size: 9.5,
-      font: italic,
+      x: cardX + 22,
+      y: page1CardBottom + 12,
+      size: 10.5,
+      font: serifItalic,
       color: purpleMain,
     });
   } else {
     page.drawText(safeWinAnsi('Continua na próxima página...'), {
-      x: innerX + 18,
-      y: page1CardBottom + 10,
+      x: cardX + cardW - italic.widthOfTextAtSize('Continua na próxima página...', 9) - 22,
+      y: page1CardBottom + 12,
       size: 9,
       font: italic,
       color: muted,
     });
   }
 
-  // Bottom verse / prayer request card
+  // Soft bottom verse / prayer card (rounded, gentle lilac tint)
   const bCardTop = page1CardBottom - 14;
-  const bCardBottom = frameBottom + 16;
-  const bCardH = bCardTop - bCardBottom;
-  page.drawRectangle({
-    x: innerX,
+  const bCardBottom = 58;
+  drawRoundedRect(page, {
+    x: cardX,
     y: bCardBottom,
-    width: innerW,
-    height: bCardH,
-    color: softTint,
-    borderColor: lineRule,
-    borderWidth: 1,
+    width: cardW,
+    height: bCardTop - bCardBottom,
+    radius: 12,
+    color: purpleMist,
+    borderColor: lineSoft,
+    borderWidth: 0.75,
   });
-  page.drawRectangle({ x: innerX, y: bCardBottom, width: 4.5, height: bCardH, color: purpleAccent });
   page.drawText('VERSÍCULO, PEDIDO DE ORAÇÃO OU RECADO ESPECIAL', {
-    x: innerX + 18,
-    y: bCardTop - 20,
-    size: 8.5,
+    x: cardX + 20,
+    y: bCardTop - 19,
+    size: 7.8,
     font: bold,
-    color: purpleDeep,
+    color: purpleMain,
   });
   for (let i = 0; i < 3; i++) {
-    const ly = bCardTop - 42 - i * 21;
+    const ly = bCardTop - 40 - i * 21;
     if (ly > bCardBottom + 10) {
       page.drawLine({
-        start: { x: innerX + 18, y: ly - 4 },
-        end: { x: innerX + innerW - 18, y: ly - 4 },
-        thickness: 0.6,
-        color: lineRule,
+        start: { x: cardX + 20, y: ly - 4 },
+        end: { x: cardX + cardW - 20, y: ly - 4 },
+        thickness: 0.45,
+        color: ruleDot,
       });
     }
   }
   if (verseText) {
-    page.drawText(safeWinAnsi(verseText).slice(0, 92), {
-      x: innerX + 18,
-      y: bCardTop - 42,
-      size: 10,
-      font: italic,
-      color: ink,
+    // Wrap verse up to 2 lines cleanly
+    const vWords = safeWinAnsi(verseText).split(/\s+/);
+    const vLines: string[] = [];
+    let vc = '';
+    for (const w of vWords) {
+      const cand = vc ? `${vc} ${w}` : w;
+      if (serifItalic.widthOfTextAtSize(cand, 10.8) > cardW - 44 && vc) {
+        vLines.push(vc);
+        vc = w;
+      } else {
+        vc = cand;
+      }
+    }
+    if (vc) vLines.push(vc);
+    vLines.slice(0, 3).forEach((vl, idx) => {
+      page.drawText(vl, {
+        x: cardX + 20,
+        y: bCardTop - 40 - idx * 21,
+        size: 10.8,
+        font: serifItalic,
+        color: ink,
+      });
     });
   }
   drawFooter(page, 1);
 
-  // === CONTINUATION PAGES (if letter text is longer than 1 page) ===
+  // === CONTINUATION TEXT PAGES (if letter text overflows page 1) ===
   let cursor = page1Lines;
-  for (let pNum = 2; pNum <= totalPages; pNum++) {
+  for (let pNum = 2; pNum <= textPageCount; pNum++) {
     const p2 = pdf.addPage([W, H]);
-    p2.drawRectangle({ x: M, y: 46, width: W - M * 2, height: H - 84, color: frameLav });
-    p2.drawRectangle({ x: M, y: 46, width: 8, height: H - 84, color: purpleMain });
-    p2.drawText(safeWinAnsi(`${letterType} · ${code} · ${participantName}`), {
-      x: innerX,
-      y: H - 62,
-      size: 10.5,
+    drawSoftBackdrop(p2);
+    p2.drawImage(logoImg, { x: W - M - 40, y: H - 68, width: 38, height: 38 });
+    p2.drawText(safeWinAnsi(`${participantName} · ${code}`), {
+      x: cardX,
+      y: H - 48,
+      size: 11,
       font: bold,
       color: purpleDeep,
     });
-    const cTop = H - 78;
-    const cBottom = 64;
-    p2.drawRectangle({ x: innerX, y: cBottom, width: innerW, height: cTop - cBottom, color: white, borderColor: lineRule, borderWidth: 1 });
-    p2.drawRectangle({ x: innerX, y: cBottom, width: 4.5, height: cTop - cBottom, color: purpleMain });
-    const startY = cTop - 28;
+    p2.drawText(safeWinAnsi(`${letterType} · Continuação`), {
+      x: cardX,
+      y: H - 62,
+      size: 8.5,
+      font: italic,
+      color: muted,
+    });
+
+    const cTop = H - 80;
+    const cBottom = 60;
+    drawRoundedRect(p2, {
+      x: cardX,
+      y: cBottom,
+      width: cardW,
+      height: cTop - cBottom,
+      radius: 14,
+      color: white,
+      borderColor: lineSoft,
+      borderWidth: 0.9,
+    });
+    const startY = cTop - 30;
     for (let i = 0; i < extraLinesPerPage; i++) {
       const ly = startY - i * lineSpacing;
-      if (ly < cBottom + 28) break;
-      p2.drawLine({ start: { x: innerX + 18, y: ly - 4 }, end: { x: innerX + innerW - 18, y: ly - 4 }, thickness: 0.6, color: lineRule });
+      if (ly < cBottom + 32) break;
+      p2.drawLine({
+        start: { x: cardX + 22, y: ly - 5 },
+        end: { x: cardX + cardW - 22, y: ly - 5 },
+        thickness: 0.45,
+        color: ruleDot,
+      });
       if (wrappedLines[cursor]) {
-        p2.drawText(wrappedLines[cursor], { x: innerX + 18, y: ly, size: bodySize, font, color: ink });
+        p2.drawText(wrappedLines[cursor], { x: cardX + 22, y: ly, size: bodySize, font, color: ink });
       }
       cursor += 1;
     }
-    if (pNum === totalPages) {
-      p2.drawText(safeWinAnsi(`Com carinho, ${participantName} · ${participantCode}`), {
-        x: innerX + 18,
-        y: cBottom + 12,
-        size: 9.5,
-        font: italic,
+    if (pNum === textPageCount) {
+      p2.drawText(safeWinAnsi(`Com carinho, ${participantName}`), {
+        x: cardX + 22,
+        y: cBottom + 14,
+        size: 10.5,
+        font: serifItalic,
         color: purpleMain,
       });
     }
     drawFooter(p2, pNum);
   }
 
-  pdf.setTitle(safeWinAnsi(`${code} · VPS · Viva para Servir`));
+  // === PHOTO ATTACHMENT PAGES (appended right after the letter!) ===
+  for (let i = 0; i < embeddedPhotos.length; i += 2) {
+    const pageIdx = textPageCount + Math.floor(i / 2) + 1;
+    const pPhoto = pdf.addPage([W, H]);
+    drawSoftBackdrop(pPhoto);
+
+    // Clean transparent logo top-right + subtle header
+    pPhoto.drawImage(logoImg, { x: W - M - 52, y: H - 82, width: 50, height: 50 });
+    const badgeTxt = 'REGISTROS ANEXADOS À CARTA';
+    const bw = bold.widthOfTextAtSize(badgeTxt, 7.6) + 18;
+    drawRoundedRect(pPhoto, { x: cardX, y: H - 48, width: bw, height: 17, radius: 8.5, color: purplePill });
+    pPhoto.drawText(badgeTxt, { x: cardX + 9, y: H - 42.5, size: 7.6, font: bold, color: purpleDeep });
+
+    pPhoto.drawText(safeWinAnsi(participantName), {
+      x: cardX,
+      y: H - 74,
+      size: 18,
+      font: serifBold,
+      color: purpleDeep,
+    });
+    pPhoto.drawText(safeWinAnsi(`${code} · ${letterType}`), {
+      x: cardX,
+      y: H - 90,
+      size: 8.8,
+      font,
+      color: muted,
+    });
+
+    const pair = embeddedPhotos.slice(i, i + 2);
+    const areaTop = H - 110;
+    const areaBottom = 62;
+    const totalAvailH = areaTop - areaBottom;
+
+    if (pair.length === 1) {
+      const item = pair[0];
+      const frameH = Math.min(540, totalAvailH - 20);
+      const frameY = areaBottom + (totalAvailH - frameH) / 2;
+      drawRoundedRect(pPhoto, {
+        x: cardX,
+        y: frameY,
+        width: cardW,
+        height: frameH,
+        radius: 16,
+        color: white,
+        borderColor: lineSoft,
+        borderWidth: 0.9,
+      });
+
+      const pad = 20;
+      const captionSpace = 30;
+      const maxImgW = cardW - pad * 2;
+      const maxImgH = frameH - pad * 2 - captionSpace;
+      const dims = item.img.scale(1);
+      const ratio = Math.min(maxImgW / Math.max(1, dims.width), maxImgH / Math.max(1, dims.height));
+      const drawW = dims.width * ratio;
+      const drawH = dims.height * ratio;
+      const drawX = cardX + (cardW - drawW) / 2;
+      const drawY = frameY + captionSpace + pad + (maxImgH - drawH) / 2;
+
+      pPhoto.drawImage(item.img, { x: drawX, y: drawY, width: drawW, height: drawH });
+      const cap = safeWinAnsi(item.caption || `${participantName} · Projeto Viva para Servir`);
+      pPhoto.drawText(cap, {
+        x: cardX + (cardW - serifItalic.widthOfTextAtSize(cap, 10.5)) / 2,
+        y: frameY + 14,
+        size: 10.5,
+        font: serifItalic,
+        color: muted,
+      });
+    } else {
+      const gap = 16;
+      const slotH = (totalAvailH - gap) / 2;
+      pair.forEach((item, slotIdx) => {
+        const frameY = slotIdx === 0 ? areaBottom + slotH + gap : areaBottom;
+        drawRoundedRect(pPhoto, {
+          x: cardX,
+          y: frameY,
+          width: cardW,
+          height: slotH,
+          radius: 14,
+          color: white,
+          borderColor: lineSoft,
+          borderWidth: 0.9,
+        });
+        const pad = 14;
+        const captionSpace = 22;
+        const maxImgW = cardW - pad * 2;
+        const maxImgH = slotH - pad * 2 - captionSpace;
+        const dims = item.img.scale(1);
+        const ratio = Math.min(maxImgW / Math.max(1, dims.width), maxImgH / Math.max(1, dims.height));
+        const drawW = dims.width * ratio;
+        const drawH = dims.height * ratio;
+        const drawX = cardX + (cardW - drawW) / 2;
+        const drawY = frameY + captionSpace + pad + (maxImgH - drawH) / 2;
+
+        pPhoto.drawImage(item.img, { x: drawX, y: drawY, width: drawW, height: drawH });
+        const cap = safeWinAnsi(item.caption || `${participantName} · Registro ${i + slotIdx + 1}`);
+        pPhoto.drawText(cap, {
+          x: cardX + (cardW - serifItalic.widthOfTextAtSize(cap, 9.5)) / 2,
+          y: frameY + 10,
+          size: 9.5,
+          font: serifItalic,
+          color: muted,
+        });
+      });
+    }
+
+    drawFooter(pPhoto, pageIdx);
+  }
+
+  pdf.setTitle(safeWinAnsi(`${code} · Viva para Servir`));
   const bytes = await pdf.save();
   const suffix = options?.blank ? '-em-branco' : '';
   return { bytes, filename: `${code}${suffix}.pdf`, code };
@@ -425,7 +728,7 @@ export async function downloadLetter(
   person: any,
   sponsor: any,
   format: string,
-  options?: { blank?: boolean; bodyOverride?: string; verse?: string }
+  options?: { blank?: boolean; bodyOverride?: string; verse?: string; attachments?: VpsPdfPhotoAttachment[] }
 ) {
   const code = letter.letterCode || 'CARTA-' + letter.id;
   const logo = new Uint8Array(await (await fetch('/vps-logo.png')).arrayBuffer());
@@ -490,7 +793,7 @@ export async function downloadLetter(
     return;
   }
 
-  // Cartas do VPS: novo modelo editorial roxo para adolescentes
+  // Cartas do VPS: layout editorial roxo acolhedor com logo vazada e fotos anexadas na próxima página
   const { bytes, filename } = await buildVpsLetterPdfBytes(letter, person, sponsor, options);
   download(bytes, filename, 'application/pdf');
 }
