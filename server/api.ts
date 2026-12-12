@@ -20,6 +20,93 @@ async function globalRevision(){const r=await db().prepare("SELECT COALESCE((SEL
 export const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date());
 const str=(v:any,max=500)=>String(v??'').trim().slice(0,max);
 const id=()=>crypto.randomUUID();
+const isAnaActor=(u:Actor)=>u.id==='anna'||String(u.username||'').toLowerCase()==='ana';
+const stripEntityMeta=(rec:any)=>{if(!rec||typeof rec!=='object')return null;const copy={...rec};delete copy.version;delete copy.archived;delete copy.derived;return copy};
+const DIFF_LABELS:Record<string,string>={name:'Nome',codeBr:'Código BR',codeVps:'Código VPS',birth:'Nascimento',sex:'Sexo',status:'Situação',phone:'Telefone',mother:'Mãe',motherPhone:'Tel. mãe',father:'Pai',fatherPhone:'Tel. pai',guardian:'Responsável',guardianName:'Responsável',guardianPhone:'Tel. responsável',guardianCpf:'CPF responsável',street:'Endereço',address:'Endereço',weight:'Peso',height:'Altura',schoolName:'Escola',grade:'Série',schoolShift:'Turno',education:'Escolaridade',kimono:'Kimono',body:'Texto',type:'Tipo',due:'Prazo',letterCode:'Código da carta',notes:'Observações',ppiAnswers:'Respostas PPI',household:'Moradores',governmentBenefitAmount:'Benefício',householdNetIncome:'Renda'};
+function summarizePostChange(kind:string,before:any,after:any):string{
+ if(!before){
+  if(kind==='people')return `Novo participante cadastrado: ${after?.name||'Sem nome'}${after?.codeVps||after?.codeBr?` (${after.codeVps||after.codeBr})`:''}.`;
+  if(kind==='brRegistrations')return `Nova inscrição BR criada: ${after?.name||'Sem nome'}${after?.codeBr?` (${after.codeBr})`:' (sem código BR)'}.`;
+  if(kind==='letters')return `Nova carta registrada: ${after?.letterCode||after?.id} (${after?.type||''}).`;
+  return 'Novo registro criado.';
+ }
+ const skip=new Set(['version','archived','updatedAt','updatedBy','lastProfileUpdatedAt','lastProfileUpdatedBy','derived','createdAt']);
+ const parts:string[]=[];
+ const keys=[...new Set([...Object.keys(before||{}),...Object.keys(after||{})])];
+ for(const k of keys){
+  if(skip.has(k))continue;
+  const bv=before?.[k],av=after?.[k];
+  if(JSON.stringify(bv??'')===JSON.stringify(av??''))continue;
+  const lbl=DIFF_LABELS[k]||k;
+  if(typeof bv==='object'||typeof av==='object'){parts.push(`${lbl} atualizado`);continue;}
+  const bs=String(bv??'').trim()||'vazio',as=String(av??'').trim()||'vazio';
+  parts.push(`${lbl}: ${bs.slice(0,40)} → ${as.slice(0,40)}`);
+  if(parts.length>=6)break;
+ }
+ return parts.length?parts.join(' · '):'Registro atualizado.';
+}
+async function recordPostChangeReview(u:Actor,opts:{kind:string;recordId:string;label:string;summary:string;beforeData:any;afterData:any;isCreate:boolean;fileId?:string;storageKey?:string}){
+ const reqRec=await write(u,'requests',{
+  id:id(),
+  operation:'postChangeReview',
+  kind:opts.kind,
+  recordId:opts.recordId,
+  label:opts.label,
+  reason:opts.summary,
+  isCreate:!!opts.isCreate,
+  beforeData:stripEntityMeta(opts.beforeData),
+  afterData:stripEntityMeta(opts.afterData),
+  fileId:opts.fileId||'',
+  storageKey:opts.storageKey||'',
+  requestedBy:u.id,
+  requestedName:u.name||'Ana Marcelly',
+  requestedAt:stamp(),
+  status:'pendente',
+ },null,'registrar alteração para conferência da direção');
+ await write(u,'notifications',{id:id(),profile:'daniel',text:`Conferir alteração de ${u.name||'Ana Marcelly'}: ${opts.label}`,created:stamp(),read:false,requestId:reqRec.id},null,'notificar direção sobre alteração');
+ return reqRec;
+}
+async function applyPostChangeDecision(u:Actor,r:any,decision:'aprovada'|'rejeitada',note=''){
+ const at=stamp();
+ if(decision==='rejeitada'){
+  if(r.fileId){
+   await db().prepare('DELETE FROM vps2_files WHERE id=?').bind(r.fileId).run();
+   if(r.storageKey&&env.BUCKET&&typeof env.BUCKET.delete==='function'){try{await env.BUCKET.delete(r.storageKey)}catch{}}
+   if(r.kind==='people'&&r.beforeData){
+    const cur=await get('people',r.recordId);
+    if(cur){
+     const restored:any={...cur,hasPhoto:!!r.beforeData.hasPhoto,photoUpdatedAt:r.beforeData.photoUpdatedAt||''};
+     delete restored.version;delete restored.archived;
+     await db().batch([
+      db().prepare("UPDATE vps2_entities SET data=?,version=version+1,updated=? WHERE id=? AND kind='people'").bind(JSON.stringify(restored),at,'people:'+r.recordId),
+      auditStatement(u,'reverter foto rejeitada na conferência','people',r.recordId,cur,restored,false),
+     ]);
+    }
+   }else{
+    await auditStatement(u,'reverter anexo rejeitado na conferência',r.kind,r.recordId,{fileId:r.fileId},{reverted:true},false).run();
+   }
+  }else if(r.isCreate){
+   const cur=await get(r.kind,r.recordId);
+   if(cur&&!cur.archived){
+    const archivedRec:any={...cur,revertedBy:u.id,revertedAt:at,archiveReason:note||'Criação revertida na conferência pela direção'};
+    delete archivedRec.version;delete archivedRec.archived;
+    await db().batch([
+     db().prepare('UPDATE vps2_entities SET data=?,version=version+1,archived=1,updated=? WHERE id=? AND kind=?').bind(JSON.stringify(archivedRec),at,r.kind+':'+r.recordId,r.kind),
+     auditStatement(u,'reverter criação rejeitada na conferência',r.kind,r.recordId,cur,archivedRec,false),
+    ]);
+   }
+  }else if(r.beforeData){
+   const cur=await get(r.kind,r.recordId);
+   const restored:any={...r.beforeData,id:r.recordId};
+   delete restored.version;delete restored.archived;delete restored.derived;
+   await db().batch([
+    db().prepare('UPDATE vps2_entities SET data=?,version=version+1,archived=0,updated=? WHERE id=? AND kind=?').bind(JSON.stringify(restored),at,r.kind+':'+r.recordId,r.kind),
+    auditStatement(u,'reverter alteração rejeitada na conferência',r.kind,r.recordId,cur,restored,false),
+   ]);
+  }
+ }
+ await write(u,'requests',{...r,status:decision,decisionNote:str(note,2000),decidedBy:u.id,decidedAt:at},r,decision==='aprovada'?'aprovar alteração na conferência':'rejeitar e reverter alteração na conferência');
+}
 const fail=(message:string,status=400):never=>{throw Object.assign(Error(message),{status})};
 const json=(body:any,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const kinds=['people','classes','attendance','letters','gifts','health','sponsors','requests','replacements','notifications','users','enrollments','points','reviews','rosterChecks','profileUpdates','brRegistrations','monthlyPlans','attendanceNotes','sponsorEvents','noProject','staff'];
@@ -386,6 +473,11 @@ export async function handle(req:Request){try{
    }
    if(uStmts.length)await db().batch(uStmts);
   }
+  if(isAnaActor(u)){
+   const kindLbl=kind==='people'?'Participante':kind==='letters'?'Carta':kind;
+   const title=kind==='letters'?(saved.letterCode||saved.id):(saved.name||saved.id);
+   await recordPostChangeReview(u,{kind,recordId:saved.id,label:`${kindLbl} · ${title}`,summary:summarizePostChange(kind,old,saved),beforeData:old,afterData:saved,isCreate:!old});
+  }
   return json({ok:true,record:kind==='people'?personView(u,saved):saved});
  }
  if(b.action==='attendance'){
@@ -431,8 +523,9 @@ export async function handle(req:Request){try{
   if(!['aprovada','rejeitada'].includes(b.decision))fail('Decisão inválida.');
   if(!Array.isArray(b.ids)||!b.ids.length||b.ids.length>100)fail('Selecione até 100 solicitações.');
   const pending=(await rows('requests')).filter(r=>b.ids.includes(r.id));
-  if(pending.length!==new Set(b.ids).size||pending.some(r=>r.status!=='pendente'||r.requestedBy!==b.volunteerId||r.operation!=='workshopChange'))fail('Confira as solicitações deste voluntário.',409);
-  const results=[];for(const r of pending){try{if(b.decision==='aprovada')await applyWorkshop(u,await get('people',r.recordId),r.fromId,r.toId,r.reason,r);else await write(u,'requests',{...r,status:'rejeitada',decidedBy:u.id,decidedAt:stamp()},r,'rejeitar alteração de oficina');results.push({id:r.id,ok:true})}catch(e:any){results.push({id:r.id,ok:false,error:e.message})}}
+  if(pending.length!==new Set(b.ids).size||pending.some(r=>r.status!=='pendente'||r.requestedBy!==b.volunteerId||!['workshopChange','postChangeReview'].includes(r.operation)))fail('Confira as solicitações deste voluntário.',409);
+  const ordered=b.decision==='rejeitada'?[...pending].sort((a,b)=>String(b.requestedAt||'').localeCompare(String(a.requestedAt||''))):pending;
+  const results=[];for(const r of ordered){try{if(r.operation==='postChangeReview'){await applyPostChangeDecision(u,r,b.decision,b.note||'')}else if(b.decision==='aprovada'){await applyWorkshop(u,await get('people',r.recordId),r.fromId,r.toId,r.reason,r)}else{await write(u,'requests',{...r,status:'rejeitada',decidedBy:u.id,decidedAt:stamp()},r,'rejeitar alteração de oficina')}results.push({id:r.id,ok:true})}catch(e:any){results.push({id:r.id,ok:false,error:e.message})}}
   return json({ok:true,results});
  }
  if(b.action==='requestDelete'){
@@ -441,6 +534,7 @@ export async function handle(req:Request){try{
  }
  if(b.action==='decide'){
   if(!isDirector(u))fail('Somente a direção pode aprovar.',403);const r=await get('requests',b.id);if(!r||r.status!=='pendente')fail('Solicitação não está pendente.',409);if(!['aprovada','rejeitada'].includes(b.decision))fail('Decisão inválida.');
+  if(r.operation==='postChangeReview'){await applyPostChangeDecision(u,r,b.decision,b.note||'');return json({ok:true,reverted:b.decision==='rejeitada'})}
   if(r.operation==='workshopChange'){if(b.decision==='aprovada')await applyWorkshop(u,await get('people',r.recordId),r.fromId,r.toId,r.reason,r);else await write(u,'requests',{...r,status:b.decision,decidedBy:u.id,decidedAt:stamp(),decisionNote:str(b.note,2000)},r,'decidir alteração de oficina');return json({ok:true})}
   if(b.decision==='aprovada'){if(b.confirmation!=='ARQUIVAR')fail('Digite ARQUIVAR para confirmar.');const target=await get(r.kind,r.recordId);if(!target||target.archived)fail('Registro já arquivado.',409);if(r.kind==='classes'&&(await rows('people')).some(p=>p.classIds?.includes(target.id)))fail('Transfira os vínculos antes de arquivar a turma.');await write(u,r.kind,{...target,archiveReason:r.reason,archivedAt:stamp(),archivedBy:u.id},target,'arquivar por aprovação',true)}
   await write(u,'requests',{...r,status:b.decision,decisionNote:str(b.note,2000),decidedBy:u.id,decidedAt:stamp()},r,'decidir solicitação');return json({ok:true});
@@ -455,7 +549,7 @@ export async function handle(req:Request){try{
   for(const item of result.plan)try{const old=existing.find(x=>x.id===item.data.id);checked.push({...item,data:await validate(u,kind,item.data,old)})}catch(e:any){result.errors.push({line:item.line,message:e.message})}
   if(b.action==='importPreview')return json({revision,plan:checked.map(x=>({line:x.line,label:x.label,code:x.code,operation:x.operation,details:kind==='letters'?{carta:x.data.letterCode,tipo:x.data.type,situacao:x.data.status,prazo:x.data.due}:kind==='gifts'?{presente:x.data.giftCode,situacao:x.data.status,pendencias:x.data.pending,prazo:x.data.due,campos:JSON.stringify(x.data.legacyFields)}:kind==='health'?{data:x.data.day,profissional:x.data.professional,tipo:x.data.type,necessidade:x.data.needs,encaminhamento:x.data.referral,observacoes:x.data.notes,situacao:x.data.status,retorno:x.data.nextDay}:null})),errors:result.errors});
   if(result.errors.length||b.confirm!==true)fail('Corrija os problemas e confirme a prévia antes de importar.');let applied=0;
-  try{for(const item of checked){await write(u,kind,item.data,existing.find(x=>x.id===item.data.id),'importar planilha');applied++}}catch(e:any){return json({error:e.message,applied,total:checked.length,partial:applied>0},e.status||409)}if(kind==='attendance')await syncCompensation(u,checked.map(x=>x.data.personId));return json({ok:true,applied});
+  try{for(const item of checked){const oldItem=existing.find(x=>x.id===item.data.id);const savedItem=await write(u,kind,item.data,oldItem,'importar planilha');if(isAnaActor(u)){await recordPostChangeReview(u,{kind,recordId:savedItem.id,label:`Importação (${kind}) · ${item.label||item.code||savedItem.id}`,summary:summarizePostChange(kind,oldItem,savedItem),beforeData:oldItem||null,afterData:savedItem,isCreate:!oldItem})}applied++}}catch(e:any){return json({error:e.message,applied,total:checked.length,partial:applied>0},e.status||409)}if(kind==='attendance')await syncCompensation(u,checked.map(x=>x.data.personId));return json({ok:true,applied});
  }
  if(b.action==='saveBrRegistration'){
   if(!can(u,'save','brRegistrations'))fail('Você não pode editar inscrições BR.',403);
@@ -486,6 +580,9 @@ export async function handle(req:Request){try{
   const next={...BR_DEFAULTS,...old,...input,id:old?.id||id(),codeBr,household:nextHousehold,status:old?.status||'pré-cadastro',codeLocked:locked,createdAt:old?.createdAt||at,updatedAt:at,updatedBy:u.id,completedBy:str(input.completedBy??old?.completedBy??u.name,150),completedOn:str(input.completedOn??old?.completedOn??today(),10)};
   delete next.derived;
   const saved=await write(u,'brRegistrations',next,old,old?'atualizar inscrição BR':'criar inscrição BR');
+  if(isAnaActor(u)){
+   await recordPostChangeReview(u,{kind:'brRegistrations',recordId:saved.id,label:`Inscrição BR · ${saved.name||'Sem nome'}${saved.codeBr?` (${saved.codeBr})`:''}`,summary:summarizePostChange('brRegistrations',old,saved),beforeData:old,afterData:saved,isCreate:!old});
+  }
   const syncedSiblings:Array<{id:string;codeBr:string;name:string}>=[];
   if(b.syncFamily!==false&&!saved.isTest){
    const activeRegs=allRegs.filter(r=>!r.archived&&!r.isTest&&r.id!==saved.id);
@@ -728,6 +825,7 @@ export async function files(req:Request){try{
  if(req.method==='GET'){const photo=url.searchParams.get('photo');if(photo){const p=await get('people',photo);await accessible(u,'people',p);const meta:any=await db().prepare("SELECT * FROM vps2_files WHERE kind='people' AND record_id=? ORDER BY created DESC LIMIT 1").bind(photo).first();if(!meta)fail('Foto não encontrada.',404);const obj=await env.BUCKET!.get(meta.storage_key);if(!obj)fail('Foto não encontrada.',404);return new Response(obj!.body,{headers:{'Content-Type':meta.mime,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})}const file:any=await db().prepare('SELECT * FROM vps2_files WHERE id=?').bind(url.searchParams.get('id')||'').first();if(!file)fail('Arquivo não encontrado.',404);await accessible(u,file.kind,await get(file.kind,file.record_id));const obj=await env.BUCKET!.get(file.storage_key);if(!obj)fail('Arquivo não encontrado.',404);const inline=url.searchParams.get('inline')==='1'&&file.mime==='application/pdf';return new Response(obj!.body,{headers:{'Content-Type':file.mime,'Content-Disposition':`${inline?'inline':'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}})}
  if(req.method!=='POST')fail('Método não permitido.',405);if(!isSameOrigin(req,url))fail('Origem não autorizada.',403);const form=await req.formData(),kind=String(form.get('kind')),recordId=String(form.get('recordId'));
  if(kind==='people'){
+  if(!can(u,'save','people'))fail('Você não pode alterar fotos de participantes.',403);
   const p=await get('people',recordId);
   await accessible(u,'people',p);
   const file=form.get('file');if(!(file instanceof File)||file.size<1||file.size>10*1024*1024)fail('Envie uma foto JPEG, PNG ou WebP com até 10 MB.');
@@ -742,18 +840,23 @@ export async function files(req:Request){try{
   try{
    const updatedPerson={...p,hasPhoto:true,photoUpdatedAt:at};
    delete updatedPerson.version;delete updatedPerson.archived;
-   await db().batch([
-    db().prepare("DELETE FROM vps2_files WHERE kind='people' AND record_id=?").bind(recordId),
+   const photoBatch:any[]=[];
+   if(!isAnaActor(u)){photoBatch.push(db().prepare("DELETE FROM vps2_files WHERE kind='people' AND record_id=?").bind(recordId))}
+   photoBatch.push(
     db().prepare('INSERT INTO vps2_files(id,kind,record_id,name,mime,size,storage_key,actor,created) VALUES(?,?,?,?,?,?,?,?,?)').bind(fileId,'people',recordId,name,mime,upload.size,key,u.identity,at),
     db().prepare('UPDATE vps2_entities SET data=?,version=version+1,updated=? WHERE id=? AND archived=0').bind(JSON.stringify(updatedPerson),at,'people:'+recordId),
     auditStatement(u,'atualizar foto do beneficiário','people',recordId,null,{fileId,name,size:upload.size})
-   ]);
+   );
+   await db().batch(photoBatch);
+   if(isAnaActor(u)){
+    await recordPostChangeReview(u,{kind:'people',recordId,label:`Foto do participante · ${p.name||recordId}`,summary:`Foto atualizada (${name}). Rejeitar remove esta foto e restaura a anterior.`,beforeData:{hasPhoto:!!p.hasPhoto,photoUpdatedAt:p.photoUpdatedAt||''},afterData:{hasPhoto:true,photoUpdatedAt:at},isCreate:false,fileId,storageKey:key});
+   }
   }catch(e){await env.BUCKET!.delete(key);throw e}
   return json({ok:true,id:fileId,photoUpdatedAt:at});
  }
- if(!['letters','health'].includes(kind)||!can(u,'save',kind))fail('Envio não autorizado.',403);await accessible(u,kind,await get(kind,recordId));const file=form.get('file');if(!(file instanceof File)||file.size<1||file.size>10*1024*1024)fail('Envie PDF, JPEG ou PNG com até 10 MB.');const upload=file as File;const bytes=new Uint8Array(await upload.arrayBuffer());let mime='';if(String.fromCharCode(...bytes.slice(0,5))==='%PDF-')mime='application/pdf';else if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255)mime='image/jpeg';else if(bytes.slice(0,8).join(',')==='137,80,78,71,13,10,26,10')mime='image/png';else fail('O conteúdo do arquivo não é PDF, JPEG ou PNG.');
+ if(!['letters','health'].includes(kind)||!can(u,'save',kind))fail('Envio não autorizado.',403);const targetRec=await get(kind,recordId);await accessible(u,kind,targetRec);const file=form.get('file');if(!(file instanceof File)||file.size<1||file.size>10*1024*1024)fail('Envie PDF, JPEG ou PNG com até 10 MB.');const upload=file as File;const bytes=new Uint8Array(await upload.arrayBuffer());let mime='';if(String.fromCharCode(...bytes.slice(0,5))==='%PDF-')mime='application/pdf';else if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255)mime='image/jpeg';else if(bytes.slice(0,8).join(',')==='137,80,78,71,13,10,26,10')mime='image/png';else fail('O conteúdo do arquivo não é PDF, JPEG ou PNG.');
  const fileId=id(),key='vps2/'+kind+'/'+recordId+'/'+fileId,name=str(upload.name,150).replace(/[\r\n]/g,'');await env.BUCKET!.put(key,bytes,{httpMetadata:{contentType:mime}});
- try{await db().batch([db().prepare('INSERT INTO vps2_files(id,kind,record_id,name,mime,size,storage_key,actor,created) VALUES(?,?,?,?,?,?,?,?,?)').bind(fileId,kind,recordId,name,mime,upload.size,key,u.identity,stamp()),auditStatement(u,'anexar arquivo',kind,recordId,null,{fileId,name,size:upload.size})])}catch(e){await env.BUCKET!.delete(key);throw e}return json({ok:true,id:fileId});
+ try{await db().batch([db().prepare('INSERT INTO vps2_files(id,kind,record_id,name,mime,size,storage_key,actor,created) VALUES(?,?,?,?,?,?,?,?,?)').bind(fileId,kind,recordId,name,mime,upload.size,key,u.identity,stamp()),auditStatement(u,'anexar arquivo',kind,recordId,null,{fileId,name,size:upload.size})]);if(isAnaActor(u)){await recordPostChangeReview(u,{kind,recordId,label:`Anexo (${kind==='letters'?'Carta':'Saúde'}) · ${targetRec?.letterCode||targetRec?.type||recordId}`,summary:`Arquivo enviado: ${name}. Rejeitar remove este anexo.`,beforeData:null,afterData:{fileName:name},isCreate:true,fileId,storageKey:key})}}catch(e){await env.BUCKET!.delete(key);throw e}return json({ok:true,id:fileId});
  }catch(e:any){return json({error:e.message},e.status||400)}}
 
 // Shared global metadata endpoint. Hosted only behind Sites owner-private access.

@@ -139,4 +139,49 @@ await test('teachers can edit contacts of own participants without losing restri
  assert.equal(dirAfter.codeBr,dirOwn.codeBr);
  assert.equal((await call({action:'save',kind:'people',data:{...outside,phone:'82991112222'}},'professor')).status,403);
 });
+await test('Ana Marcelly changes reflect immediately in the app and Daniel can accept or reject/revert in Conferência',async()=>{
+ fixture('users',{id:'anna',username:'ana',name:'Ana Marcelly',role:'estagiario',groups:[],active:true,email:'ana@example.invalid'});
+ const anaId={'oai-authenticated-user-id':'anna','oai-authenticated-user-email':'ana@example.invalid'};
+ const dirBefore=(await call()).data;
+ const target=dirBefore.people[0];
+ const origPhone=target.phone||'';
+ // 1. Ana edits participant -> immediately reflected in live app AND queued in Conferência
+ const editRes=await call({action:'save',kind:'people',data:{...target,phone:'82990001111'}},'daniel',anaId);
+ assert.equal(editRes.status,200);
+ let dirNow=(await call()).data;
+ assert.equal(dirNow.people.find(p=>p.id===target.id).phone,'82990001111');
+ const pRev=dirNow.requests.find(r=>r.operation==='postChangeReview'&&r.recordId===target.id&&r.status==='pendente');
+ assert.ok(pRev);
+ // Daniel rejects -> reverts participant back to exact previous state!
+ const rejRes=await call({action:'decide',id:pRev.id,decision:'rejeitada'});
+ assert.equal(rejRes.status,200);
+ assert.equal(rejRes.data.reverted,true);
+ dirNow=(await call()).data;
+ assert.equal(dirNow.people.find(p=>p.id===target.id).phone,origPhone);
+
+ // 2. Ana updates a letter status -> immediately reflected; Daniel approves -> stays updated!
+ const letter=dirNow.letters[0];
+ const lRes=await call({action:'save',kind:'letters',data:{...letter,status:'conferida'}},'daniel',anaId);
+ assert.equal(lRes.status,200);
+ dirNow=(await call()).data;
+ assert.equal(dirNow.letters.find(l=>l.id===letter.id).status,'conferida');
+ const lRev=dirNow.requests.find(r=>r.operation==='postChangeReview'&&r.recordId===letter.id&&r.status==='pendente');
+ assert.ok(lRev);
+ const appRes=await call({action:'decide',id:lRev.id,decision:'aprovada'});
+ assert.equal(appRes.status,200);
+ dirNow=(await call()).data;
+ assert.equal(dirNow.letters.find(l=>l.id===letter.id).status,'conferida');
+
+ // 3. Ana creates a new BR registration -> immediately reflected; Daniel rejects -> reverted/removed!
+ const brRes=await call({action:'saveBrRegistration',data:{name:'Teste Ana BR',birth:'2022-01-10',sex:'Masculino'}},'daniel',anaId);
+ assert.equal(brRes.status,200);
+ const createdBrId=brRes.data.record.id;
+ dirNow=(await call()).data;
+ assert.ok(dirNow.brRegistrations.rows.some(r=>r.id===createdBrId));
+ const brRev=dirNow.requests.find(r=>r.operation==='postChangeReview'&&r.recordId===createdBrId&&r.status==='pendente');
+ assert.ok(brRev);
+ assert.equal((await call({action:'decide',id:brRev.id,decision:'rejeitada'})).status,200);
+ dirNow=(await call()).data;
+ assert.equal(dirNow.brRegistrations.rows.some(r=>r.id===createdBrId),false);
+});
 after(()=>sql.close());

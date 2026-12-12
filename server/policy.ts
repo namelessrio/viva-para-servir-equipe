@@ -17,6 +17,7 @@ export function canAssignClassTeachers(u:Actor):boolean{
 }
 export function can(u:Actor,action:string,kind=''):boolean{
  if(isDirector(u))return true;
+ if(kind==='people'&&action==='view')return true;
  const key=(u.username||u.id).toLowerCase();
  const isAna=key==='ana'||u.id==='anna';
  const isRamon=key==='ramon'||u.id==='ramon';
