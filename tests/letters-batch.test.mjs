@@ -292,3 +292,30 @@ test('canAssignClassTeachers grants access to Daniel, Valéria, Bia and Doje and
   assert.equal(fri?.teacher, 'Janini e Celiane');
   assert.equal(fri?.color, '#3B5F13');
 });
+
+test('VPS letter email templates include project WhatsApp (82) 98786-4817, follow-up notice, site and PIX CNPJ', async () => {
+  const tpl = await loadTs('server/vps-email-templates.ts');
+  for (const letterType of [
+    'Carta de Primeiro Contato',
+    'Carta Programada',
+    'Carta de Relacionamento',
+    'Carta de Agradecimento',
+  ]) {
+    const out = tpl.buildVpsLetterEmail({
+      letterType,
+      letterCode: 'VPS0665039-RL-01',
+      participantName: 'Maria Clara Santos',
+      participantCode: 'VPS0665039',
+      participantSex: 'feminino',
+      sponsorName: 'Marcelo Tenório',
+    });
+    assert.ok(out.text.includes('(82) 98786-4817'), `Missing WhatsApp display in ${letterType}`);
+    assert.ok(out.text.includes('https://wa.me/5582987864817'), `Missing WhatsApp URL in ${letterType}`);
+    assert.ok(out.text.includes('51.329.490/0001-05'), `Missing PIX CNPJ in ${letterType}`);
+    assert.ok(out.text.includes('https://vivaparaservir.com'), `Missing site URL in ${letterType}`);
+    assert.ok(out.html.includes('https://wa.me/5582987864817'), `Missing HTML WhatsApp link in ${letterType}`);
+    if (letterType === 'Carta de Relacionamento') {
+      assert.ok(out.text.includes('o que ela tem vivido'));
+    }
+  }
+});

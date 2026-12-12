@@ -732,6 +732,7 @@ export async function handle(req:Request){try{
    letterCode:letter.letterCode||letter.id,
    participantName:person.name,
    participantCode:person.codeVps||person.codeBr||'',
+   participantSex:person.sex||'',
    sponsorName:str(b.sponsorName||sponsor?.name||'Padrinho / Madrinha',150),
    attachmentKind,
    customNote:str(b.customNote,1000),

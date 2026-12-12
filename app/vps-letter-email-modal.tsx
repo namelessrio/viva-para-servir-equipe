@@ -114,11 +114,12 @@ export default function VpsLetterEmailModal({
         letterCode: letter.letterCode || letter.id,
         participantName: person.name || 'Participante',
         participantCode: person.codeVps || person.codeBr || '',
+        participantSex: person.sex || '',
         sponsorName: sponsorName || activeSponsor?.name || 'Padrinho / Madrinha',
         attachmentKind,
         customNote,
       }),
-    [letter.type, letter.letterCode, letter.id, person.name, person.codeVps, person.codeBr, sponsorName, activeSponsor?.name, attachmentKind, customNote]
+    [letter.type, letter.letterCode, letter.id, person.name, person.codeVps, person.codeBr, person.sex, sponsorName, activeSponsor?.name, attachmentKind, customNote]
   );
 
   const [subject, setSubject] = useState(previewEmail.subject);
@@ -549,7 +550,7 @@ export default function VpsLetterEmailModal({
               />
             </label>
             <label className="field wide">
-              <span>Corpo do e-mail (inclui site oficial e PIX CNPJ 51.329.490/0001-05)</span>
+              <span>Corpo do e-mail (inclui WhatsApp (82) 98786-4817, site oficial e PIX CNPJ 51.329.490/0001-05)</span>
               <textarea
                 rows={7}
                 value={emailText}
