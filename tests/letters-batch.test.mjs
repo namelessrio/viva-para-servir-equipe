@@ -254,3 +254,41 @@ test('Ana (login "ana") and Ramon permissions grant participant edits, BR regist
   assert.equal(policy.can(ramon, 'view', 'letters'), false);
   assert.equal(policy.can(ramon, 'save', 'letters'), false);
 });
+
+test('canAssignClassTeachers grants access to Daniel, Valéria, Bia and Doje and live schedule reflects changed class teachers', async () => {
+  const policy = await loadTs('server/policy.ts');
+  const sched = await loadTs('server/schedule-view.ts');
+
+  const actors = [
+    { id: 'daniel', username: 'daniel', role: 'diretor', expected: true },
+    { id: 'valeria', username: 'valeria', role: 'consulta', expected: true },
+    { id: 'bia', username: 'bia', role: 'acompanhamento', expected: true },
+    { id: 'doge', username: 'doje', role: 'gestao', expected: true },
+    { id: 'anna', username: 'ana', role: 'estagiario', expected: false },
+    { id: 'ramon', username: 'ramon', role: 'estagiario', expected: false },
+    { id: 'elinalva', username: 'elinalva', role: 'professor', expected: false },
+  ];
+  for (const a of actors) {
+    assert.equal(
+      policy.canAssignClassTeachers({ ...a, name: a.username, groups: [], identity: a.id, owner: a.id === 'daniel' }),
+      a.expected,
+      `canAssignClassTeachers failed for ${a.username}`
+    );
+  }
+
+  // Changing Turma A teachers via login selection updates the live weekly schedule label and color
+  const entries = sched.buildLiveScheduleEntries([
+    {
+      id: 'A',
+      name: 'Turma A',
+      type: 'regular',
+      teacher: 'Janini e Celiane',
+      teacherId: 'janini',
+      teacherIds: ['janini', 'celiane'],
+      schedule: 'Sexta 08:00 / Sábado 08:00',
+    },
+  ]);
+  const fri = entries.find((e) => e.classIds.includes('A') && e.day === 5);
+  assert.equal(fri?.teacher, 'Janini e Celiane');
+  assert.equal(fri?.color, '#3B5F13');
+});

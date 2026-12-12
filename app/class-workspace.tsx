@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { ClipboardCheck, Phone } from 'lucide-react';
+import { ClipboardCheck, Phone, UserCheck } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
 import { age } from '../server/policy';
 import { programDisplayLabel } from '../server/br-registrations';
@@ -20,6 +20,7 @@ export default function ClassWorkspace({
   act,
   openPerson,
   edit,
+  onAssignTeachers,
   openAttendance,
   changeEnrollment,
   contactsUrl,
@@ -31,6 +32,7 @@ export default function ClassWorkspace({
   act: (b: any, m?: string) => Promise<any>;
   openPerson: (p: any) => void;
   edit: (c: any) => void;
+  onAssignTeachers?: (c: any) => void;
   openAttendance: () => void;
   changeEnrollment: (p: any, id: string) => void;
   contactsUrl: string;
@@ -73,6 +75,11 @@ export default function ClassWorkspace({
             <button className="button primary" onClick={openAttendance}>
               <ClipboardCheck size={16} /> Abrir chamada
             </button>
+            {state.canAssignTeachers && onAssignTeachers && (
+              <button className="button" onClick={() => onAssignTeachers(c)}>
+                <UserCheck size={16} /> Mudar professores
+              </button>
+            )}
             {state.permissions.classes?.save && (
               <button className="button" onClick={() => edit(c)}>
                 Editar turma

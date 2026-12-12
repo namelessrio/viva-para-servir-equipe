@@ -10,6 +10,11 @@ export const profiles=[
 ];
 export type Actor={id:string;name:string;role:string;groups:string[];identity:string;owner:boolean;active?:boolean;email?:string;username?:string};
 export const isDirector=(u:Actor)=>u.role==='diretor'&&u.id==='daniel';
+export function canAssignClassTeachers(u:Actor):boolean{
+ if(isDirector(u))return true;
+ const key=(u.username||u.id).toLowerCase();
+ return ['doje','doge','valeria','bia'].includes(key);
+}
 export function can(u:Actor,action:string,kind=''):boolean{
  if(isDirector(u))return true;
  const key=(u.username||u.id).toLowerCase();
@@ -36,7 +41,7 @@ export function can(u:Actor,action:string,kind=''):boolean{
  if(action==='view')return ['people','classes','attendance','reports'].includes(kind);
  if(kind==='attendance')return (['gestao','acompanhamento','professor'].includes(u.role)||['doje','valeria','bia','jonathas'].includes(key))&&['save','replace','import'].includes(action);
  if(kind==='people')return ['doje','valeria','jonathas','martins','bia'].includes(key)&&['save','import','request'].includes(action)||(isAna||isRamon)&&action==='save';
- if(kind==='classes')return ['doje','valeria','martins'].includes(key)&&['save','request'].includes(action);
+ if(kind==='classes')return (['doje','valeria','martins'].includes(key)&&['save','request'].includes(action))||(key==='bia'&&action==='save');
  if(action==='import')return ['gestao','acompanhamento'].includes(u.role)&&can(u,'save',kind);
  return false;
 }

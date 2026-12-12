@@ -5,9 +5,10 @@ import {validCPF,completeProfile,letterCode} from './volunteer-profile';
 import {checkWorkshopChange} from './workshop-changes';
 import {appendPoint,pointCount} from './points';
 import {scheduledClasses,scheduleSource,scheduleNotes,sessions,staff} from './schedule';
+import {formatTeachersDisplay} from './schedule-view';
 import {runtimeEnv as env} from './runtime-env';
 import {readSessionFromRequest,hashPassword} from './auth';
-import {can,isDirector,ownPerson,personView,formatKimono,projectState,profiles,validDay,canTransition,letterStage,validateReplacement,csvCell,monday,age,type Actor} from './policy';
+import {can,canAssignClassTeachers,isDirector,ownPerson,personView,formatKimono,projectState,profiles,validDay,canTransition,letterStage,validateReplacement,csvCell,monday,age,type Actor} from './policy';
 import {demonstration} from './demo';
 import {BR_DEFAULTS,applySharedFamilyData,availableBrGapCodes,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,evaluateBrCompleteness,findMatchingFamilyRecords,nextBrCode,nextVpsCode,normalizeBrCodeInput,normalizeSex} from './br-registrations';
 import {healthStageLabel,isHealthCompletedStatus,nextVpsLetterCode,normalizeHealthStatus,normalizeVpsLetterType,planVpsLetterRenumbering,replaceLetterCodeText,resolveHealthStage} from './vps-letters';
@@ -68,7 +69,18 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
  if(kind==='classes'){
   b.name=required(b.name,'o nome da turma',150);if(!['regular','oficina','lar','regular_jiu'].includes(b.type))fail('Tipo de turma inválido.');
   if(!['VPS','BR','Sobrevivência'].includes(b.program))fail('Programa inválido.');
-  b.teacher=required(b.teacher,'o professor',100);b.teacherId=required(b.teacherId,'o perfil do professor',100);b.capacity=Number(b.capacity||0);if(!Number.isInteger(b.capacity)||b.capacity<0||b.capacity>500)fail('Capacidade deve ser de 0 a 500.');b.schedule=required(b.schedule,'o horário',1500);b.location=str(b.location,300);b.notes=str(b.notes,3000);for(const key of ['minAge','maxAge'])if(b[key]!==''&&b[key]!=null){b[key]=Number(b[key]);if(!Number.isInteger(b[key])||b[key]<0||b[key]>120)fail('Faixa etária inválida.')}if(b.minAge!=null&&b.maxAge!=null&&b.minAge!==''&&b.maxAge!==''&&b.minAge>b.maxAge)fail('Confira a faixa etária.');if(b.sessions!=null){if(!Array.isArray(b.sessions)||b.sessions.length>14)fail('Use até 14 encontros semanais.');b.sessions=b.sessions.map((entry:any)=>{if(!Number.isInteger(entry.day)||entry.day<0||entry.day>6||entry.time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(entry.time))fail('Dia ou horário do encontro inválido.');return {...entry,day:entry.day,time:str(entry.time,5),activity:str(entry.activity,200),teacher:str(entry.teacher||b.teacher,100),classIds:[b.id]}})}
+  if(Array.isArray(b.teacherIds)&&b.teacherIds.length>0){
+   const allUsers=(await rows('users')).filter((x:any)=>x.active!==false);
+   const wanted=[...new Set<string>(b.teacherIds.map((x:any)=>str(x,100)).filter(Boolean))];
+   const picked=wanted.map(tid=>allUsers.find((x:any)=>x.id===tid||String(x.username||'').toLowerCase()===tid.toLowerCase())).filter(Boolean) as any[];
+   if(picked.length){
+    b.teacherIds=picked.map((x:any)=>x.id);
+    b.teacherLogins=picked.map((x:any)=>x.username||x.id);
+    b.teacherId=picked[0].id;
+    b.teacher=formatTeachersDisplay(picked.map((x:any)=>x.name||x.username||x.id));
+   }
+  }
+  b.teacher=required(b.teacher,'o professor',100);b.teacherId=required(b.teacherId,'o perfil do professor',100);b.capacity=Number(b.capacity||0);if(!Number.isInteger(b.capacity)||b.capacity<0||b.capacity>500)fail('Capacidade deve ser de 0 a 500.');b.schedule=required(b.schedule,'o horário',1500);b.location=str(b.location,300);b.notes=str(b.notes,3000);for(const key of ['minAge','maxAge'])if(b[key]!==''&&b[key]!=null){b[key]=Number(b[key]);if(!Number.isInteger(b[key])||b[key]<0||b[key]>120)fail('Faixa etária inválida.')}if(b.minAge!=null&&b.maxAge!=null&&b.minAge!==''&&b.maxAge!==''&&b.minAge>b.maxAge)fail('Confira a faixa etária.');if(b.sessions!=null){if(!Array.isArray(b.sessions)||b.sessions.length>14)fail('Use até 14 encontros semanais.');b.sessions=b.sessions.map((entry:any)=>{if(!Number.isInteger(entry.day)||entry.day<0||entry.day>6||entry.time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(entry.time))fail('Dia ou horário do encontro inválido.');return {...entry,day:entry.day,time:str(entry.time,5),activity:str(entry.activity,200),teacher:str(b.teacher||entry.teacher,100),classIds:[b.id]}})}
  }
  if(['letters','gifts','health','attendance'].includes(kind)){
   const p=await get('people',required(b.personId,'o participante',100));if(!p||p.archived)fail('Participante não encontrado.');if(!ownPerson(u,p))fail('Participante fora das suas turmas.',403);
@@ -165,7 +177,7 @@ async function state(u:Actor,month=today().slice(0,7)){
   const person=allPeopleMap.get(item.personId)||all.people.find((p:any)=>item.code&&(p.codeBr===item.code||p.codeVps===item.code));
   const classIds=person?.classIds?.length?person.classIds:(item.assignedClassIds||[]);
   const classObjs=classIds.map((cid:string)=>allClassMap.get(cid)).filter(Boolean);
-  const teacherIds=[...new Set([...classObjs.map((c:any)=>c.teacherId).filter(Boolean),...(item.teacherIds||[])])];
+  const teacherIds=[...new Set([...classObjs.flatMap((c:any)=>Array.isArray(c.teacherIds)&&c.teacherIds.length?c.teacherIds:[c.teacherId]).filter(Boolean),...(item.teacherIds||[])])];
   const teacherNames=[...new Set([...classObjs.map((c:any)=>c.teacher||(allUserMap.get(c.teacherId)?.name)).filter(Boolean),...(item.assignedTeacherNames||[])])];
   return {...item,personId:person?.id||item.personId||'',name:person?.name||item.name,code:person?.codeBr||person?.codeVps||item.code||'',personStatus:person?.status||'ativo',weight:person?.weight||'',height:person?.height||'',schoolName:person?.schoolName||'',grade:person?.grade||'',schoolShift:person?.schoolShift||'',education:person?.education||'',lastProfileUpdatedAt:person?.lastProfileUpdatedAt||item.lastProfileUpdatedAt||'',assignedClassIds:classIds,assignedClassNames:classObjs.length?classObjs.map((c:any)=>c.name):(item.assignedClassNames||[]),teacherIds,assignedTeacherNames:teacherNames};
  }).filter((item:any)=>u.role!=='professor'||(item.assignedClassIds||[]).some((cid:string)=>u.groups.includes(cid))||(item.teacherIds||[]).includes(u.id));
@@ -182,7 +194,14 @@ async function state(u:Actor,month=today().slice(0,7)){
   const gCount=(all.gifts||[]).filter((g:any)=>g.personId===p.id&&String(g.status||'').toLowerCase()!=='entregue'&&Boolean(String(g.pending||'').trim())).length;
   participantPendingSummary[p.id]={hasPending:lCount+hCount+puCount+gCount>0,letters:lCount,health:hCount,profileUpdate:puCount,gifts:gCount};
  }
- return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),participantTotals,participantPendingSummary,brRegistrations,profileUpdates,emailStatus:await emailProviderStatusAsync(),mailboxEnabled:canUseMailbox(u),...projected};
+ const canAssignTeachers=canAssignClassTeachers(u);
+ const teacherAccounts=canAssignTeachers
+  ?(all.users||[])
+   .filter((x:any)=>x.active!==false)
+   .map((x:any)=>({id:x.id,username:x.username||x.id,name:x.name,role:x.role,groups:Array.isArray(x.groups)?x.groups:[]}))
+   .sort((a:any,b:any)=>(a.role==='professor'?0:1)-(b.role==='professor'?0:1)||String(a.name||'').localeCompare(String(b.name||''),'pt-BR'))
+  :[];
+ return {revision,importing,migration:isDirector(u)&&migrationReport?JSON.parse(migrationReport.value):null,schedule:{received:scheduleSource.received,sha256:scheduleSource.sha256,notes:scheduleNotes,sessions:sessions.filter(s=>u.role!=='professor'||s.classIds.some(id=>u.groups.includes(id))),staff:u.role==='professor'?[]:staff},actor:{id:u.id,name:u.name,role:u.role,groups:u.groups,owner:u.owner,username:u.username||u.id},today:today(),demo:!(await db().prepare("SELECT value FROM vps2_settings WHERE id='demo'").first())?false:true,ready:all.classes.length>0,profiles:u.owner?(all.users.length?all.users:profiles).map(({id,name,role,groups}:any)=>({id,name,role,groups})):[],canAssignTeachers,teacherAccounts,permissions:Object.fromEntries([...kinds,'calendar','contacts'].map(k=>[k,{view:can(u,'view',k),save:can(u,'save',k)&&!(k==='points'&&u.owner),export:can(u,'export',k),import:can(u,'import',k),request:can(u,'request',k)}])),participantTotals,participantPendingSummary,brRegistrations,profileUpdates,emailStatus:await emailProviderStatusAsync(),mailboxEnabled:canUseMailbox(u),...projected};
 }
 function exportRows(kind:string,s:any,start='',end='',group=''){
  const names=new Map(s.people.map((p:any)=>[p.id,p]));
@@ -288,8 +307,86 @@ export async function handle(req:Request){try{
   for(const patch of scheduledClasses){const old=previous.find(c=>c.id===patch.id);if(old?.scheduleSource===scheduleSource.sha256)continue;const value=old?{...old,schedule:patch.schedule,sessions:patch.sessions,scheduleSource:patch.scheduleSource,scheduleReceived:patch.scheduleReceived}:{...patch};await write(u,'classes',value,old,'atualizar horário por planilha');old?updated++:created++}
   return json({ok:true,updated,created,preserved:previous.filter(c=>!scheduledClasses.some(p=>p.id===c.id)).length});
  }
+ if(b.action==='assignClassTeachers'){
+  if(!canAssignClassTeachers(u))fail('Somente Daniel, Valéria, Bia e Doje podem alterar os professores responsáveis pelas turmas.',403);
+  const classId=required(b.classId,'a turma',100);
+  const cls=await get('classes',classId);if(!cls||cls.archived)fail('Turma não encontrada.',404);
+  const rawIds=Array.isArray(b.teacherIds)?b.teacherIds:(b.teacherId?[b.teacherId]:[]);
+  const wanted=[...new Set<string>(rawIds.map((x:any)=>str(x,100)).filter(Boolean))];
+  if(!wanted.length||wanted.length>10)fail('Selecione de 1 a 10 logins responsáveis pela turma.');
+  const allUsers=await rows('users');
+  const activeUsers=allUsers.filter((x:any)=>x.active!==false);
+  const selected=wanted.map(tid=>activeUsers.find((x:any)=>x.id===tid||String(x.username||'').toLowerCase()===tid.toLowerCase())).filter(Boolean) as any[];
+  if(selected.length!==wanted.length)fail('Um ou mais logins selecionados não estão ativos.');
+  const selectedIdSet=new Set(selected.map((x:any)=>x.id));
+  const prevTeacherIds=new Set<string>([
+   ...(Array.isArray(cls.teacherIds)?cls.teacherIds:[]),
+   ...(cls.teacherId?[cls.teacherId]:[]),
+  ].filter(Boolean));
+  const teacherDisplay=formatTeachersDisplay(selected.map((x:any)=>x.name||x.username||x.id));
+  const teacherLogins=selected.map((x:any)=>x.username||x.id);
+  const nextSessions=Array.isArray(cls.sessions)?cls.sessions.map((s:any)=>({...s,teacher:teacherDisplay})):cls.sessions;
+  const at=stamp();
+  const nextClass:any={...cls,teacher:teacherDisplay,teacherId:selected[0].id,teacherIds:selected.map((x:any)=>x.id),teacherLogins,sessions:nextSessions,updatedAt:at,updatedBy:u.id};
+  delete nextClass.version;delete nextClass.archived;
+  const stmts:any[]=[
+   db().prepare("UPDATE vps2_entities SET data=?,version=version+1,updated=? WHERE id=? AND kind='classes'").bind(JSON.stringify(nextClass),at,'classes:'+cls.id),
+   auditStatement(u,'alterar professores responsáveis da turma','classes',cls.id,{teacher:cls.teacher,teacherId:cls.teacherId,teacherIds:cls.teacherIds||[]},{teacher:teacherDisplay,teacherId:nextClass.teacherId,teacherIds:nextClass.teacherIds,teacherLogins},false),
+  ];
+  const syncedUsers:Array<{id:string;username:string;name:string;linked:boolean}>=[];
+  for(const usr of allUsers){
+   const curGroups=Array.isArray(usr.groups)?usr.groups:[];
+   const hasClass=curGroups.includes(cls.id);
+   const shouldHave=selectedIdSet.has(usr.id);
+   let nextGroups:string[]|null=null;
+   if(usr.role==='professor'){
+    if(shouldHave&&!hasClass)nextGroups=[...curGroups,cls.id];
+    else if(!shouldHave&&hasClass)nextGroups=curGroups.filter((g:string)=>g!==cls.id);
+   }else if(usr.id!=='daniel'){
+    if(shouldHave&&!hasClass)nextGroups=[...curGroups,cls.id];
+    else if(!shouldHave&&hasClass&&prevTeacherIds.has(usr.id))nextGroups=curGroups.filter((g:string)=>g!==cls.id);
+   }
+   if(nextGroups){
+    const updatedUser:any={...usr,groups:nextGroups,updated:at};
+    delete updatedUser.version;delete updatedUser.archived;
+    stmts.push(db().prepare("UPDATE vps2_entities SET data=?,version=version+1,updated=? WHERE id=? AND kind='users'").bind(JSON.stringify(updatedUser),at,'users:'+usr.id));
+    stmts.push(auditStatement(u,shouldHave?'vincular professor à turma':'desvincular professor da turma','users',usr.id,{groups:curGroups},{groups:nextGroups,classId:cls.id},false));
+    syncedUsers.push({id:usr.id,username:usr.username||usr.id,name:usr.name,linked:shouldHave});
+   }
+  }
+  await db().batch(stmts);
+  return json({ok:true,record:{...nextClass,version:(cls.version||0)+1},syncedUsers});
+ }
  if(b.action==='save'){
-  const kind=str(b.kind,30);if(!['people','classes','letters','gifts','health','sponsors'].includes(kind))fail('Recurso inválido.');const old=b.data?.id?await get(kind,b.data.id):null;if(old?.archived)fail('Registro arquivado. Restaure antes de editar.',409);if(old)await accessible(u,kind,old);const value=await validate(u,kind,b.data||{},old);const saved=await write(u,kind,value,old);return json({ok:true,record:kind==='people'?personView(u,saved):saved});
+  const kind=str(b.kind,30);if(!['people','classes','letters','gifts','health','sponsors'].includes(kind))fail('Recurso inválido.');const old=b.data?.id?await get(kind,b.data.id):null;if(old?.archived)fail('Registro arquivado. Restaure antes de editar.',409);if(old)await accessible(u,kind,old);const value=await validate(u,kind,b.data||{},old);const saved=await write(u,kind,value,old);
+  if(kind==='classes'&&Array.isArray(saved.teacherIds)&&saved.teacherIds.length>0&&canAssignClassTeachers(u)){
+   const allUsers=await rows('users');
+   const selectedIdSet=new Set(saved.teacherIds);
+   const prevIds=new Set<string>([...(Array.isArray(old?.teacherIds)?old.teacherIds:[]),...(old?.teacherId?[old.teacherId]:[])].filter(Boolean));
+   const at=stamp();
+   const uStmts:any[]=[];
+   for(const usr of allUsers){
+    const curGroups=Array.isArray(usr.groups)?usr.groups:[];
+    const hasClass=curGroups.includes(saved.id);
+    const shouldHave=selectedIdSet.has(usr.id);
+    let nextGroups:string[]|null=null;
+    if(usr.role==='professor'){
+     if(shouldHave&&!hasClass)nextGroups=[...curGroups,saved.id];
+     else if(!shouldHave&&hasClass)nextGroups=curGroups.filter((g:string)=>g!==saved.id);
+    }else if(usr.id!=='daniel'){
+     if(shouldHave&&!hasClass)nextGroups=[...curGroups,saved.id];
+     else if(!shouldHave&&hasClass&&prevIds.has(usr.id))nextGroups=curGroups.filter((g:string)=>g!==saved.id);
+    }
+    if(nextGroups){
+     const updatedUser:any={...usr,groups:nextGroups,updated:at};
+     delete updatedUser.version;delete updatedUser.archived;
+     uStmts.push(db().prepare("UPDATE vps2_entities SET data=?,version=version+1,updated=? WHERE id=? AND kind='users'").bind(JSON.stringify(updatedUser),at,'users:'+usr.id));
+     uStmts.push(auditStatement(u,shouldHave?'vincular professor à turma':'desvincular professor da turma','users',usr.id,{groups:curGroups},{groups:nextGroups,classId:saved.id},false));
+    }
+   }
+   if(uStmts.length)await db().batch(uStmts);
+  }
+  return json({ok:true,record:kind==='people'?personView(u,saved):saved});
  }
  if(b.action==='attendance'){
   if(!Array.isArray(b.entries)||b.entries.length>500||!b.entries.length)fail('Selecione as marcações da turma.');if(!can(u,'save','attendance'))fail('Chamada não autorizada.',403);

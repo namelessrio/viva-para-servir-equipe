@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   RefreshCw,
   TriangleAlert,
+  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -29,6 +30,7 @@ export default function ScheduleBoard({
   onReapply,
   onOpenClass,
   onOpenAttendance,
+  onAssignTeachers,
   contactsUrl,
 }: {
   state: Row;
@@ -37,6 +39,7 @@ export default function ScheduleBoard({
   onReapply: () => void;
   onOpenClass: (classId: string) => void;
   onOpenAttendance: (classId: string) => void;
+  onAssignTeachers?: (cls: Row) => void;
   contactsUrl: (classId: string) => string;
 }) {
   const [selected, setSelected] = useState<ScheduleSlotEntry | null>(null);
@@ -239,6 +242,18 @@ export default function ScheduleBoard({
                         >
                           <ClipboardCheck size={15} /> Abrir chamada
                         </button>
+                        {state.canAssignTeachers && onAssignTeachers && (
+                          <button
+                            type="button"
+                            className="button"
+                            onClick={() => {
+                              setSelected(null);
+                              onAssignTeachers(c);
+                            }}
+                          >
+                            <UserCheck size={15} /> Mudar professores
+                          </button>
+                        )}
                         <a
                           className="button"
                           href={contactsUrl(c.id)}

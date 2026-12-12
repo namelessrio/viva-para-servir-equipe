@@ -30,10 +30,11 @@ export function teacherColor(teacher: string, activity = ''): string {
   return '#5B3FA0';
 }
 
-export function shortTeacherName(teacher: string, classId = ''): string {
-  const raw = String(teacher || '').trim();
+export function shortPersonLabel(rawName: string): string {
+  const raw = String(rawName || '').trim();
+  if (!raw) return 'Equipe';
   const n = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (classId === 'A' || classId === 'B' || n.includes('elinalva') || n.includes('nalvinha')) return 'Elinalva e Vitória';
+  if (n.includes('elinalva') || n.includes('nalvinha')) return 'Elinalva';
   if (n.includes('anatalia') || n.includes('nana')) return 'Nana';
   if (n.includes('natalia')) return 'Natália';
   if (n.includes('janin')) return 'Janini';
@@ -43,8 +44,41 @@ export function shortTeacherName(teacher: string, classId = ''): string {
   if (n.includes('jailson')) return 'Jailson';
   if (n.includes('caue')) return 'Cauê';
   if (n.includes('albenis')) return 'Albenis';
+  if (n.includes('marilene')) return 'Marilene';
+  if (n.includes('karla') || n.includes('daniely') || n === 'dani') return 'Dani';
+  if (n.includes('doje') || n.includes('doge')) return 'Doje';
+  if (n.includes('valeria')) return 'Valéria';
   if (n.includes('daniel')) return 'Daniel';
-  return raw.split(' ')[0] || 'Equipe';
+  if (n.includes('bia')) return 'Bia';
+  if (n.includes('ramon')) return 'Ramon';
+  if (n.includes('anna') || n === 'ana' || n.startsWith('ana ')) return 'Ana';
+  return raw.split(/\s+/)[0] || 'Equipe';
+}
+
+export function formatTeachersDisplay(names: string[]): string {
+  const parts = [...new Set(names.map((x) => shortPersonLabel(x)).filter(Boolean))];
+  if (!parts.length) return 'Equipe';
+  if (parts.length === 1) return parts[0];
+  if (parts.length === 2) return `${parts[0]} e ${parts[1]}`;
+  return `${parts.slice(0, -1).join(', ')} e ${parts[parts.length - 1]}`;
+}
+
+export function shortTeacherName(teacher: string, classId = '', hasExplicitTeachers = false): string {
+  const raw = String(teacher || '').trim();
+  const n = raw.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  // Preserve legacy Turma A/B display ("Elinalva e Vitória") until teachers are explicitly edited via logins
+  if (!hasExplicitTeachers && (classId === 'A' || classId === 'B') && (!raw || n.includes('elinalva') || n.includes('nalvinha'))) {
+    return 'Elinalva e Vitória';
+  }
+  if (!raw) return 'Equipe';
+  const chunks = raw
+    .split(/\s+(?:e|&)\s+|[,/]+/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (chunks.length > 1) {
+    return formatTeachersDisplay(chunks);
+  }
+  return shortPersonLabel(raw);
 }
 
 function parseWeekday(chunk: string): number | null {
@@ -90,7 +124,8 @@ export function buildLiveScheduleEntries(classes: Row[]): ScheduleSlotEntry[] {
 
   for (const c of classes || []) {
     if (!c || c.type === 'lar') continue;
-    const teacherLabel = shortTeacherName(c.teacher || '', c.id);
+    const hasExplicit = Array.isArray(c.teacherIds) && c.teacherIds.length > 0;
+    const teacherLabel = shortTeacherName(c.teacher || '', c.id, hasExplicit);
     const color = teacherColor(teacherLabel, c.name);
     let parsedAny = false;
 
