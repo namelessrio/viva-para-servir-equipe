@@ -604,3 +604,71 @@ test('nextBrCode fills free gaps (382, 383, 388, 389, 390) in ascending order be
   assert.equal(br.normalizeBrCodeInput('br0665382'), 'BR066500382');
   assert.equal(br.normalizeBrCodeInput(''), '');
 });
+
+test('siblings with same full guardian name match even when one lacks CPF or has placeholder address ("A confirmar.", "Não informado.")', () => {
+  const eliza = {
+    id: 'eliza-1',
+    codeBr: 'BR066500388',
+    name: 'Eliza Manuela da Silva Cavalcante Ferreira',
+    birth: '2021-01-06',
+    sex: 'Feminino',
+    guardianIsMother: 'Sim',
+    guardianName: 'Suellen da Silva Cavalcante',
+    guardianCpf: '15183152403',
+    guardianPhone: '82 98201-1694',
+    motherName: 'Suellen da Silva Cavalcante',
+    motherCpf: '15183152403',
+    motherPhone: 'Não informado.',
+    street: 'Rua Nova',
+    addressNumber: 'sn',
+    city: 'Mata grande',
+    state: 'Alagoas',
+    zip: '57530-000',
+    governmentBenefitName: 'Bolsa Família',
+    governmentBenefitAmount: '1000',
+    housingPayment: '200',
+    housingOwnership: 'Alugada',
+    housingQuality: 'Deficiente',
+    ppiAnswers: { '1': 'B', '2': 'A', '3': 'B', '4': 'A', '5': 'A', '6': 'A', '7': 'A', '8': 'A', '10': 'B' },
+    household: [
+      { source: 'child', name: 'Eliza Manuela da Silva Cavalcante Ferreira', birth: '2021-01-06', relationship: 'Candidato', codeBr: 'BR066500388' },
+      { source: 'mother', name: 'Suellen da Silva Cavalcante', birth: '2003-09-03', relationship: 'Mãe' },
+    ],
+  };
+  const jailton = {
+    id: 'jailton-1',
+    codeBr: '',
+    name: 'Jailton Henrique da Silva Cavalcante Ferreira',
+    birth: '2022-11-07',
+    sex: 'Masculino',
+    guardianIsMother: 'Sim',
+    guardianName: 'Suellen da Silva Cavalcante',
+    guardianCpf: 'Não informado.',
+    guardianPhone: 'Não informado.',
+    motherName: 'Suellen da Silva Cavalcante',
+    motherCpf: 'Não informado.',
+    street: 'A confirmar.',
+    addressNumber: '',
+    city: 'Mata grande',
+    household: [
+      { source: 'child', name: 'Jailton Henrique da Silva Cavalcante Ferreira', birth: '2022-11-07', relationship: 'Candidato', codeBr: '' },
+    ],
+    ppiAnswers: {},
+  };
+
+  const matches = br.findMatchingFamilyRecords(jailton, [eliza, jailton], []);
+  assert.equal(matches.length, 1);
+  assert.equal(matches[0].id, 'eliza-1');
+
+  const { next } = br.applySharedFamilyData(jailton, matches[0], '2026-12-12', { overwrite: false });
+  assert.equal(next.street, 'Rua Nova');
+  assert.equal(next.addressNumber, 'sn');
+  assert.equal(next.guardianCpf, '15183152403');
+  assert.equal(next.guardianPhone, '82 98201-1694');
+  assert.equal(next.motherPhone, '82 98201-1694');
+  assert.equal(next.governmentBenefitAmount, '1000');
+  assert.equal(next.housingOwnership, 'Alugada');
+  assert.equal(next.name, 'Jailton Henrique da Silva Cavalcante Ferreira');
+  assert.equal(next.birth, '2022-11-07');
+  assert.equal(next.codeBr, '');
+});

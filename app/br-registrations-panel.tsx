@@ -56,6 +56,7 @@ import {
   evaluateBrCompleteness,
   findMatchingFamilyRecords,
   inferPpiFromForm,
+  listKnownFamilySources,
   normalizeBenefitName,
   normalizeBrCodeInput,
   resolveHouseholdMembers,
@@ -562,6 +563,7 @@ export default function BrRegistrationsPanel({
   const editDerived = editing ? computeBrDerived(editing, state.today) : null;
   const editCompleteness = editing ? evaluateBrCompleteness(editing, state.today) : null;
   const familyMatches = editing ? findMatchingFamilyRecords(editing, rows, state.people || []) : [];
+  const knownFamilies = editing ? listKnownFamilySources(rows, editing.id || '') : [];
 
   const setField = (k: string, v: any) =>
     setEditing((prev) => {
@@ -599,9 +601,10 @@ export default function BrRegistrationsPanel({
         if (k === 'motherBirth') next.guardianBirth = v;
         if (k === 'motherCpf') next.guardianCpf = v;
         if (k === 'motherPhone') next.guardianPhone = v;
-        if (k === 'guardianName' && !next.motherName) next.motherName = v;
-        if (k === 'guardianCpf' && !next.motherCpf) next.motherCpf = v;
-        if (k === 'guardianPhone' && !next.motherPhone) next.motherPhone = v;
+        if (k === 'guardianName') next.motherName = v;
+        if (k === 'guardianBirth') next.motherBirth = v;
+        if (k === 'guardianCpf') next.motherCpf = v;
+        if (k === 'guardianPhone') next.motherPhone = v;
       }
       // Keep linked household rows synced automatically when editing child/mother/father
       if (['name', 'birth', 'motherName', 'motherBirth', 'fatherName', 'fatherBirth'].includes(k) && Array.isArray(next.household)) {
@@ -1197,7 +1200,58 @@ export default function BrRegistrationsPanel({
               )}
             </div>
 
-            {familyMatches.length > 0 && (
+            {familyMatches.length > 0 && (() => {
+              const primary = familyMatches[0];
+              const pAddr = [primary.record?.street, primary.record?.addressNumber ? `nº ${primary.record.addressNumber}` : '', primary.record?.city]
+                .filter((x) => x && !/^(n[aã]o informado|a confirmar)\.?$/i.test(String(x).trim()))
+                .join(', ');
+              return (
+                <div
+                  className="notice"
+                  style={{
+                    marginBottom: 12,
+                    flexDirection: 'column',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    borderColor: 'var(--brand)',
+                  }}
+                >
+                  <div style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <Users size={16} />
+                      <strong>
+                        Mesmo núcleo familiar: {familyMatches.map((m) => `${m.name} (${m.code})`).join(', ')}
+                      </strong>
+                      {pAddr && <small style={{ opacity: 0.85 }}>· Endereço atual: {pAddr}</small>}
+                    </span>
+                    <button
+                      type="button"
+                      className="button primary"
+                      onClick={() => {
+                        if (!editing) return;
+                        const res = applySharedFamilyData(editing, primary, state.today, { overwrite: true });
+                        setEditing(res.next);
+                        setImportFeedback(
+                          `Endereço atualizado e dados da família copiados de ${res.matchedName} (${res.matchedCode}) — dados individuais da criança mantidos!`
+                        );
+                      }}
+                    >
+                      Usar endereço e dados atualizados
+                    </button>
+                  </div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={syncFamilyOnSave}
+                      onChange={(e) => setSyncFamilyOnSave(e.target.checked)}
+                    />
+                    Ao salvar, compartilhar automaticamente endereço, responsáveis, moradores, renda e PPI com os cadastros de irmãos
+                  </label>
+                </div>
+              );
+            })()}
+
+            {!familyMatches.length && knownFamilies.length > 0 && (formTab === 'import' || formTab === 'id' || formTab === 'address') && (
               <div
                 className="notice"
                 style={{
@@ -1205,39 +1259,37 @@ export default function BrRegistrationsPanel({
                   flexDirection: 'column',
                   alignItems: 'flex-start',
                   gap: 8,
-                  borderColor: 'var(--brand)',
                 }}
               >
-                <div style={{ display: 'flex', width: '100%', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Users size={16} />
-                    <strong>
-                      Núcleo familiar compartilhado ({familyMatches.map((m) => `${m.name} · ${m.code}`).join(', ')})
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    className="button"
-                    onClick={() => {
-                      if (!editing) return;
-                      const res = applySharedFamilyData(editing, familyMatches[0], state.today, { overwrite: true });
-                      setEditing(res.next);
-                      setImportFeedback(
-                        `Dados compartilhados da família reaplicados a partir de ${res.matchedName} (${res.matchedCode}) — dados individuais da criança mantidos intactos.`
-                      );
-                    }}
-                  >
-                    Reaplicar dados da família
-                  </button>
-                </div>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={syncFamilyOnSave}
-                    onChange={(e) => setSyncFamilyOnSave(e.target.checked)}
-                  />
-                  Ao salvar, sincronizar endereço, responsáveis, moradores, renda e PPI com os cadastros de irmãos deste mesmo responsável
-                </label>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Users size={16} />
+                  <strong>Irmão(ã) de uma família já cadastrada?</strong> Aproveite o endereço atualizado e os dados da família em 1 toque:
+                </span>
+                <select
+                  aria-label="Utilizar endereço e dados atualizados de uma família já cadastrada"
+                  defaultValue=""
+                  style={{ width: '100%', maxWidth: 620 }}
+                  onChange={(e) => {
+                    const famId = e.target.value;
+                    if (!famId || !editing) return;
+                    const picked = knownFamilies.find((f) => f.id === famId);
+                    if (!picked) return;
+                    const res = applySharedFamilyData(editing, picked, state.today, { overwrite: true });
+                    autoFilledFamilyKeyRef.current = `${picked.id}:${String(res.next.guardianCpf || res.next.motherCpf || '').replace(/\D/g, '')}`;
+                    setEditing(res.next);
+                    setImportFeedback(
+                      `Endereço atualizado (${picked.addressSummary}) e dados da família de ${picked.guardianName} aplicados automaticamente!`
+                    );
+                    e.target.value = '';
+                  }}
+                >
+                  <option value="">Selecionar família já cadastrada para puxar endereço e dados…</option>
+                  {knownFamilies.map((f) => (
+                    <option key={f.id} value={f.id}>
+                      {f.guardianName} · {f.addressSummary} ({f.siblingNames.map((n) => n.split(' ')[0]).join(', ')})
+                    </option>
+                  ))}
+                </select>
               </div>
             )}
 

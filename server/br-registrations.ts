@@ -1416,9 +1416,14 @@ export const BR_SHARED_FAMILY_FIELDS = [
 function isBlankOrPlaceholder(v: unknown): boolean {
   if (v === null || v === undefined) return true;
   if (Array.isArray(v)) return v.length === 0;
-  const s = String(v).trim();
+  const s = String(v)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[.\s]+$/g, '')
+    .trim()
+    .toLowerCase();
   if (!s) return true;
-  return /^n[aã]o\s+informado$/i.test(s);
+  return /^(nao\s+informado|a\s+confirmar|a\s+definir|sem\s+informacao|pendente|desconhecido|n\/a|-|—)$/.test(s);
 }
 
 export function extractGuardianIdentity(rec: Record<string, any>): {
@@ -1474,9 +1479,26 @@ export interface FamilyMatchCandidate {
   record: Record<string, any>;
 }
 
+function guardianIdentitiesMatch(
+  a: { nameNorm: string; cpfDigits: string },
+  b: { nameNorm: string; cpfDigits: string }
+): boolean {
+  const aHasCpf = a.cpfDigits.length === 11;
+  const bHasCpf = b.cpfDigits.length === 11;
+  // Never match two records with DIFFERENT valid 11-digit CPFs
+  if (aHasCpf && bHasCpf && a.cpfDigits !== b.cpfDigits) return false;
+  // Names must match (never match two completely different guardian names)
+  if (!a.nameNorm || !b.nameNorm || a.nameNorm !== b.nameNorm) return false;
+  // If both have matching 11-digit CPF, any name >= 3 chars matches
+  if (aHasCpf && bHasCpf && a.cpfDigits === b.cpfDigits) return a.nameNorm.length >= 3;
+  // If one or both lack CPF (e.g. sibling still pending CPF like "Não informado."), require full name (>= 2 words)
+  const words = a.nameNorm.split(' ').filter(Boolean);
+  return words.length >= 2 && a.nameNorm.length >= 7;
+}
+
 /**
- * Finds other BR registrations (preferred) or active participants sharing the exact same
- * guardian Name + 11-digit CPF as the current registration draft.
+ * Finds other BR registrations (preferred) or active participants sharing the same
+ * family nucleus (same guardian Name with matching or non-conflicting CPF).
  */
 export function findMatchingFamilyRecords(
   draft: Record<string, any>,
@@ -1484,7 +1506,9 @@ export function findMatchingFamilyRecords(
   peopleRows: Array<Record<string, any>> = []
 ): FamilyMatchCandidate[] {
   const ident = extractGuardianIdentity(draft);
-  if (ident.cpfDigits.length !== 11 || ident.nameNorm.length < 3) return [];
+  const hasFullName = ident.nameNorm.split(' ').filter(Boolean).length >= 2 && ident.nameNorm.length >= 7;
+  if (ident.cpfDigits.length !== 11 && !hasFullName) return [];
+  if (ident.nameNorm.length < 3) return [];
 
   const matches: FamilyMatchCandidate[] = [];
   const seenCodes = new Set<string>();
@@ -1498,7 +1522,7 @@ export function findMatchingFamilyRecords(
       if (draftId && r.id === draftId) return false;
       if (draftCode && String(r.codeBr || '').trim().toUpperCase() === draftCode) return false;
       const rId = extractGuardianIdentity(r);
-      return rId.cpfDigits === ident.cpfDigits && rId.nameNorm === ident.nameNorm;
+      return guardianIdentitiesMatch(ident, rId);
     })
     .sort((a, b) => richnessScore(b) - richnessScore(a) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 
@@ -1521,7 +1545,7 @@ export function findMatchingFamilyRecords(
     if (draftCode && pCode === draftCode) continue;
     if (pCode && seenCodes.has(pCode)) continue;
     const pId = extractGuardianIdentity(p);
-    if (pId.cpfDigits === ident.cpfDigits && pId.nameNorm === ident.nameNorm) {
+    if (guardianIdentitiesMatch(ident, pId)) {
       matches.push({
         sourceKind: 'person',
         id: p.id,
@@ -1533,6 +1557,54 @@ export function findMatchingFamilyRecords(
   }
 
   return matches;
+}
+
+/**
+ * Lists distinct registered family nuclei (richest/most up-to-date record per guardian)
+ * so the registration form can offer an upfront 1-click family/address reuse picker.
+ */
+export function listKnownFamilySources(
+  brRows: Array<Record<string, any>> = [],
+  excludeId = ''
+): Array<FamilyMatchCandidate & { guardianName: string; addressSummary: string; siblingNames: string[] }> {
+  const valid = (brRows || [])
+    .filter((r) => r && !r.isTest && !r.archived && r.id !== excludeId)
+    .sort((a, b) => richnessScore(b) - richnessScore(a) || String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+
+  const groups = new Map<
+    string,
+    FamilyMatchCandidate & { guardianName: string; addressSummary: string; siblingNames: string[] }
+  >();
+
+  for (const r of valid) {
+    const ident = extractGuardianIdentity(r);
+    if (!ident.nameNorm || ident.nameNorm.split(' ').filter(Boolean).length < 2) continue;
+    const key = ident.nameNorm;
+    const existing = groups.get(key);
+    if (existing) {
+      const sName = String(r.name || '').trim();
+      if (sName && !existing.siblingNames.includes(sName)) existing.siblingNames.push(sName);
+      continue;
+    }
+    const addrParts = [
+      !isBlankOrPlaceholder(r.street) ? String(r.street).trim() : '',
+      !isBlankOrPlaceholder(r.addressNumber) ? `nº ${String(r.addressNumber).trim()}` : '',
+      !isBlankOrPlaceholder(r.city) ? String(r.city).trim() : '',
+    ].filter(Boolean);
+    if (!addrParts.length && !ident.cpfDigits) continue;
+    groups.set(key, {
+      sourceKind: 'br',
+      id: r.id,
+      code: String(r.codeBr || 'Pré-cadastro').trim(),
+      name: String(r.name || 'Irmão(ã)').trim(),
+      record: r,
+      guardianName: ident.rawName,
+      addressSummary: addrParts.join(', ') || 'Sem endereço completo',
+      siblingNames: r.name ? [String(r.name).trim()] : [],
+    });
+  }
+
+  return [...groups.values()].sort((a, b) => a.guardianName.localeCompare(b.guardianName, 'pt-BR'));
 }
 
 /**
@@ -1564,9 +1636,24 @@ export function applySharedFamilyData(
 
   if (match.sourceKind === 'br') {
     for (const k of BR_SHARED_FAMILY_FIELDS) {
-      // Keep default minimumWage if source doesn't specify one
       setShared(k, src[k]);
     }
+    // Keep motherPhone <-> guardianPhone synced cleanly when mother is the guardian
+    const gIsMotherNow = String(next.guardianIsMother || 'Sim').toLowerCase() !== 'não';
+    if (gIsMotherNow) {
+      if (!isBlankOrPlaceholder(next.guardianPhone) && isBlankOrPlaceholder(next.motherPhone)) {
+        next.motherPhone = next.guardianPhone;
+      } else if (!isBlankOrPlaceholder(next.motherPhone) && isBlankOrPlaceholder(next.guardianPhone)) {
+        next.guardianPhone = next.motherPhone;
+      }
+      if (!isBlankOrPlaceholder(next.guardianCpf) && isBlankOrPlaceholder(next.motherCpf)) {
+        next.motherCpf = next.guardianCpf;
+      } else if (!isBlankOrPlaceholder(next.motherCpf) && isBlankOrPlaceholder(next.guardianCpf)) {
+        next.guardianCpf = next.motherCpf;
+      }
+    }
+    // Share interview/terms date if blank on target
+    setShared('termsDate', src.termsDate);
     // Always mark otherProjectChildren = 'Sim' when there is a sibling registered in the project
     if (overwrite || isBlankOrPlaceholder(next.otherProjectChildren) || next.otherProjectChildren === 'Não') {
       if (next.otherProjectChildren !== 'Sim') {
@@ -1595,23 +1682,51 @@ export function applySharedFamilyData(
     const draftCodeNorm = normKey(next.codeBr);
     const srcMembers = resolveHouseholdMembers(src, today);
     const currentMembers = resolveHouseholdMembers(next, today);
-    const existingNames = new Set(currentMembers.map((m) => normKey(m.name)).filter(Boolean));
-    const merged: Array<Record<string, any>> = [...currentMembers];
+    const existingByName = new Map<string, Record<string, any>>();
+    for (const cm of currentMembers) {
+      const k = normKey(cm.name);
+      if (k) existingByName.set(k, cm);
+    }
 
-    // Ensure candidate child row exists first if born
-    const hasChild = merged.some((m) => m.source === 'child');
-    if (!hasChild && !isChildMarkedUnborn(next, today) && (next.name || next.birth)) {
-      merged.unshift({
-        source: 'child',
-        name: next.name || '',
-        birth: next.birth || '',
-        age: next.birth ? String(age(next.birth, today) ?? '') : '',
-        relationship: 'Candidato',
-        role: '',
-        codeBr: next.codeBr || '',
-        isCaregiver: false,
-      });
-      if (draftChildNorm) existingNames.add(draftChildNorm);
+    // When overwrite=true and source has an explicit household list, mirror the source household composition
+    // (removing stale rows that no longer live in the home, e.g. absent parent) while keeping current child as Row 1.
+    const existingNames = new Set<string>();
+    const merged: Array<Record<string, any>> = [];
+    if (overwrite && srcMembers.length > 0) {
+      if (!isChildMarkedUnborn(next, today) && (next.name || next.birth)) {
+        merged.push({
+          source: 'child',
+          name: next.name || '',
+          birth: next.birth || '',
+          age: next.birth ? String(age(next.birth, today) ?? '') : '',
+          relationship: 'Candidato',
+          role: '',
+          codeBr: next.codeBr || '',
+          isCaregiver: false,
+        });
+        if (draftChildNorm) existingNames.add(draftChildNorm);
+      }
+    } else {
+      for (const cm of currentMembers) {
+        merged.push({ ...cm });
+        const k = normKey(cm.name);
+        if (k) existingNames.add(k);
+      }
+      // Ensure candidate child row exists first if born
+      const hasChild = merged.some((m) => m.source === 'child');
+      if (!hasChild && !isChildMarkedUnborn(next, today) && (next.name || next.birth)) {
+        merged.unshift({
+          source: 'child',
+          name: next.name || '',
+          birth: next.birth || '',
+          age: next.birth ? String(age(next.birth, today) ?? '') : '',
+          relationship: 'Candidato',
+          role: '',
+          codeBr: next.codeBr || '',
+          isCaregiver: false,
+        });
+        if (draftChildNorm) existingNames.add(draftChildNorm);
+      }
     }
 
     let addedMembers = 0;
@@ -1653,7 +1768,12 @@ export function applySharedFamilyData(
         }
       }
       if (existingNames.has(mNameNorm)) continue;
-      merged.push({ ...m });
+      const prevRow = existingByName.get(mNameNorm);
+      merged.push({
+        ...m,
+        birth: m.birth || prevRow?.birth || '',
+        codeBr: m.codeBr || prevRow?.codeBr || '',
+      });
       existingNames.add(mNameNorm);
       addedMembers++;
     }
@@ -1674,7 +1794,8 @@ export function applySharedFamilyData(
       addedMembers++;
     }
 
-    if (addedMembers > 0) {
+    const householdChanged = JSON.stringify(merged) !== JSON.stringify(currentMembers);
+    if (addedMembers > 0 || (overwrite && householdChanged)) {
       next.household = merged;
       appliedFields.push('household');
     }

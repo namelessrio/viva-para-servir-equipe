@@ -473,6 +473,26 @@ export async function handle(req:Request){try{
    }
    if(uStmts.length)await db().batch(uStmts);
   }
+  if(kind==='people'){
+   const changedAddr=saved.address&&saved.address!==old?.address;
+   const changedPhone=saved.phone&&saved.phone!==old?.phone;
+   const changedEmail=saved.email&&saved.email!==old?.email;
+   if(changedAddr||changedPhone||changedEmail){
+    const allPeople=(await rows('people')).filter(p=>p.id!==saved.id);
+    const sibPeople=findMatchingFamilyRecords(saved,[],allPeople).filter(m=>m.sourceKind==='person');
+    for(const m of sibPeople){
+     const sib=m.record;
+     const nextSib:any={...sib};
+     let touched=false;
+     if(changedAddr&&sib.address!==saved.address){nextSib.address=saved.address;touched=true}
+     if(changedPhone&&sib.phone!==saved.phone){nextSib.phone=saved.phone;touched=true}
+     if(changedEmail&&sib.email!==saved.email){nextSib.email=saved.email;touched=true}
+     if(touched){
+      await write(u,'people',nextSib,sib,`sincronizar endereço/contato familiar a partir de ${saved.name}`);
+     }
+    }
+   }
+  }
   if(isAnaActor(u)){
    const kindLbl=kind==='people'?'Participante':kind==='letters'?'Carta':kind;
    const title=kind==='letters'?(saved.letterCode||saved.id):(saved.name||saved.id);
@@ -584,6 +604,7 @@ export async function handle(req:Request){try{
    await recordPostChangeReview(u,{kind:'brRegistrations',recordId:saved.id,label:`Inscrição BR · ${saved.name||'Sem nome'}${saved.codeBr?` (${saved.codeBr})`:''}`,summary:summarizePostChange('brRegistrations',old,saved),beforeData:old,afterData:saved,isCreate:!old});
   }
   const syncedSiblings:Array<{id:string;codeBr:string;name:string}>=[];
+  const touchedRegs:any[]=[saved];
   if(b.syncFamily!==false&&!saved.isTest){
    const activeRegs=allRegs.filter(r=>!r.archived&&!r.isTest&&r.id!==saved.id);
    const sibMatches=findMatchingFamilyRecords(saved,activeRegs,[]);
@@ -593,9 +614,22 @@ export async function handle(req:Request){try{
     if(merged.appliedFields.length>0){
      const updatedSib:any={...merged.next,updatedAt:at,updatedBy:u.id};
      delete updatedSib.derived;
-     await write(u,'brRegistrations',updatedSib,sib.record,`sincronizar núcleo familiar a partir de ${saved.codeBr||saved.name}`);
+     const savedSib=await write(u,'brRegistrations',updatedSib,sib.record,`sincronizar núcleo familiar a partir de ${saved.codeBr||saved.name}`);
+     touchedRegs.push(savedSib);
      syncedSiblings.push({id:sib.record.id,codeBr:sib.record.codeBr||'',name:sib.record.name||''});
     }
+   }
+  }
+  const sharedAddrLine=brAddressLine(saved);
+  const sharedPhone=str(saved.guardianPhone||saved.motherPhone||saved.fatherPhone,100);
+  if((sharedAddrLine||sharedPhone)&&!saved.isTest){
+   for(const regItem of touchedRegs){
+    const person=activePeople.find(p=>(regItem.linkedPersonId&&p.id===regItem.linkedPersonId)||(regItem.codeBr&&p.codeBr===regItem.codeBr));
+    if(!person)continue;
+    const nextP:any={...person};let ch=false;
+    if(sharedAddrLine&&person.address!==sharedAddrLine){nextP.address=sharedAddrLine;ch=true}
+    if(sharedPhone&&person.phone!==sharedPhone){nextP.phone=sharedPhone;ch=true}
+    if(ch)await write(u,'people',nextP,person,`sincronizar endereço/telefone via inscrição BR de ${saved.name}`);
    }
   }
   return json({ok:true,record:saved,syncedSiblings});
