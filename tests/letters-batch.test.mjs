@@ -224,3 +224,33 @@ test('planVpsLetterRenumbering renumbers RL-02 -> RL-01 and RL-03 -> RL-02 when 
     'Carta_VPS0665039-RL-01.pdf'
   );
 });
+
+test('Ana (login "ana") and Ramon permissions grant participant edits, BR registrations, and Ana letters management', async () => {
+  const policy = await loadTs('server/policy.ts');
+  const ana = { id: 'anna', username: 'ana', name: 'Anna Marcelly', role: 'estagiario', groups: [], identity: 'anna', owner: false };
+  const ramon = { id: 'ramon', username: 'ramon', name: 'José Ramon', role: 'estagiario', groups: [], identity: 'ramon', owner: false };
+
+  // Ana: people edit/create, BR registrations, letters view/save/import/export + all transitions
+  assert.equal(policy.can(ana, 'view', 'people'), true);
+  assert.equal(policy.can(ana, 'save', 'people'), true);
+  assert.equal(policy.can(ana, 'view', 'brRegistrations'), true);
+  assert.equal(policy.can(ana, 'save', 'brRegistrations'), true);
+  assert.equal(policy.can(ana, 'export', 'brRegistrations'), true);
+  assert.equal(policy.can(ana, 'view', 'letters'), true);
+  assert.equal(policy.can(ana, 'save', 'letters'), true);
+  assert.equal(policy.can(ana, 'import', 'letters'), true);
+  assert.equal(policy.can(ana, 'export', 'letters'), true);
+  assert.equal(policy.canTransition(ana, 'pendente', 'entrega_conferir'), true);
+  assert.equal(policy.canTransition(ana, 'entrega_conferir', 'conferida'), true);
+  assert.equal(policy.canTransition(ana, 'conferida', 'enviada'), true);
+  assert.equal(policy.can(ana, 'users', 'staff'), false);
+
+  // Ramon: people edit/create + BR registrations, no letters
+  assert.equal(policy.can(ramon, 'view', 'people'), true);
+  assert.equal(policy.can(ramon, 'save', 'people'), true);
+  assert.equal(policy.can(ramon, 'view', 'brRegistrations'), true);
+  assert.equal(policy.can(ramon, 'save', 'brRegistrations'), true);
+  assert.equal(policy.can(ramon, 'export', 'brRegistrations'), true);
+  assert.equal(policy.can(ramon, 'view', 'letters'), false);
+  assert.equal(policy.can(ramon, 'save', 'letters'), false);
+});

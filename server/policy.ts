@@ -12,11 +12,13 @@ export type Actor={id:string;name:string;role:string;groups:string[];identity:st
 export const isDirector=(u:Actor)=>u.role==='diretor'&&u.id==='daniel';
 export function can(u:Actor,action:string,kind=''):boolean{
  if(isDirector(u))return true;
- const key=u.username||u.id;
+ const key=(u.username||u.id).toLowerCase();
+ const isAna=key==='ana'||u.id==='anna';
+ const isRamon=key==='ramon'||u.id==='ramon';
  if(kind==='calendar')return ['doje','jonathas'].includes(key)&&['view','save'].includes(action);
  if(kind==='contacts')return action==='view'&&can(u,'view','people')||action==='export'&&can(u,'export','attendance');
  if(kind==='staff')return false;
- if(kind==='brRegistrations')return ['doje','valeria','jonathas'].includes(key)&&['view','save','export'].includes(action)||key==='bia'&&['view','save'].includes(action);
+ if(kind==='brRegistrations')return (['doje','valeria','jonathas'].includes(key)||isAna||isRamon)&&['view','save','export'].includes(action)||key==='bia'&&['view','save'].includes(action);
  if(kind==='profileUpdates')return action==='view'||action==='save'&&['doje','valeria','jonathas','bia'].includes(key)||action==='export'&&['doje','valeria','bia'].includes(key)||action==='request'&&u.role==='professor';
  if(kind==='rosterChecks')return ['diretor','gestao','acompanhamento','professor'].includes(u.role)&&['view','save'].includes(action);
  if(kind==='points')return action==='view'||action==='save'&&!['daniel','marcio','bia'].includes(key); 
@@ -24,16 +26,16 @@ export function can(u:Actor,action:string,kind=''):boolean{
  if(u.role==='professor'&&kind==='requests')return ['view','request'].includes(action);
  if(u.role==='professor')return action==='view'&&['people','classes','attendance','letters','gifts','reports','profileUpdates','rosterChecks'].includes(kind)||action==='save'&&['people','attendance','letters','rosterChecks'].includes(kind)||action==='export'&&kind==='attendance';
  if(action==='users'||action==='audit'||action==='approve'||action==='setup'||action==='restore')return false;
- if(action==='export')return kind==='attendance'?(['gestao','acompanhamento','professor'].includes(u.role)||['doje','valeria','bia','jonathas'].includes(key)):key!=='jonathas'&&['doje','valeria','martins','bia'].includes(key)&&can(u,'view',kind);
+ if(action==='export')return kind==='attendance'?(['gestao','acompanhamento','professor'].includes(u.role)||['doje','valeria','bia','jonathas'].includes(key)):(isAna&&kind==='letters')||(key!=='jonathas'&&['doje','valeria','martins','bia'].includes(key)&&can(u,'view',kind));
  if(kind==='gifts')return ['doje','valeria','bia'].includes(key)&&['view','save','import','export'].includes(action);
  if(kind==='health')return ['doje','valeria','jonathas'].includes(key)&&['view','save','import','request'].includes(action);
  if(kind==='sponsors')return ['doje','valeria','bia'].includes(key)&&['view','save','request'].includes(action);
- if(kind==='letters')return ['doje','valeria','jonathas','bia'].includes(key)||u.role==='professor'&&['view','save'].includes(action);
+ if(kind==='letters')return ['doje','valeria','jonathas','bia'].includes(key)||isAna&&['view','save','import','export'].includes(action)||u.role==='professor'&&['view','save'].includes(action);
  if(kind==='requests')return ['gestao','acompanhamento'].includes(u.role)&&['view','request'].includes(action);
  if(kind==='notifications')return action==='view';
  if(action==='view')return ['people','classes','attendance','reports'].includes(kind);
  if(kind==='attendance')return (['gestao','acompanhamento','professor'].includes(u.role)||['doje','valeria','bia','jonathas'].includes(key))&&['save','replace','import'].includes(action);
- if(kind==='people')return ['doje','valeria','jonathas','martins','bia'].includes(key)&&['save','import','request'].includes(action);
+ if(kind==='people')return ['doje','valeria','jonathas','martins','bia'].includes(key)&&['save','import','request'].includes(action)||(isAna||isRamon)&&action==='save';
  if(kind==='classes')return ['doje','valeria','martins'].includes(key)&&['save','request'].includes(action);
  if(action==='import')return ['gestao','acompanhamento'].includes(u.role)&&can(u,'save',kind);
  return false;
@@ -75,8 +77,8 @@ export function letterStage(status:string):'pendente'|'entrega_conferir'|'confer
  return 'pendente';
 }
 export function canTransition(u:Actor,previous:string,next:string){
- const key=u.username||u.id;
- const canConfer=isDirector(u)||['doje','doge','valeria','bia'].includes(key);
+ const key=(u.username||u.id).toLowerCase();
+ const canConfer=isDirector(u)||['doje','doge','valeria','bia','ana','anna'].includes(key)||u.id==='anna';
  const prevStage=letterStage(previous);
  const nextStage=letterStage(next);
  if(u.role==='professor'){

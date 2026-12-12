@@ -100,7 +100,7 @@ export default function VpsApp(){
  const openLetters=activeLetters.filter((l:Row)=>['pendente','entrega_conferir'].includes(letterStage(l.status)));
  const checkedLetters=activeLetters.filter((l:Row)=>letterStage(l.status)==='conferida');
  const sentLetters=activeLetters.filter((l:Row)=>letterStage(l.status)==='enviada');
- const canConferLetters=dir||['doje','doge','valeria','bia'].includes(s.actor.username||s.actor.id);
+ const canConferLetters=dir||['doje','doge','valeria','bia','ana','anna'].includes(String(s.actor.username||s.actor.id||'').toLowerCase())||s.actor.id==='anna';
  const canManageVpsLetters=dir||['doje','doge','valeria'].includes(s.actor.username||s.actor.id);
  async function setHealthStage(h:Row,nextStage:HealthStage){
   await act({action:'save',kind:'health',data:{...h,status:nextStage}},`Situação de saúde alterada para ${healthStageLabel(nextStage)}.`);
