@@ -94,7 +94,7 @@ async function compressSquarePhoto(file: File): Promise<{ blob: Blob; previewUrl
 
   if (source && width > 0 && height > 0) {
     try {
-      const maxDim = 800;
+      const maxDim = 480;
       const minSide = Math.min(width, height);
       const sx = Math.max(0, Math.floor((width - minSide) / 2));
       // Slight upward bias (35%) so portraits keep head/face well centered
@@ -108,7 +108,7 @@ async function compressSquarePhoto(file: File): Promise<{ blob: Blob; previewUrl
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, target, target);
         ctx.drawImage(source, sx, sy, minSide, minSide, 0, 0, target, target);
-        const blob = await canvasToJpegBlob(canvas, 0.82);
+        const blob = await canvasToJpegBlob(canvas, 0.78);
         return { blob, previewUrl: URL.createObjectURL(blob) };
       }
     } finally {

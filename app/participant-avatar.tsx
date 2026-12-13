@@ -1,7 +1,39 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { usePhotoCapture } from './photo-capture-context';
+
+const photoUrlCache = new Map<string, string>();
+const photoInFlight = new Map<string, Promise<string | null>>();
+
+function fetchCachedPhoto(personId: string, versionKey: string, profile: string): Promise<string | null> {
+  const cacheKey = `${personId}:${versionKey}`;
+  const cached = photoUrlCache.get(cacheKey);
+  if (cached) return Promise.resolve(cached);
+
+  const pending = photoInFlight.get(cacheKey);
+  if (pending) return pending;
+
+  const v = encodeURIComponent(versionKey);
+  const req = fetch(`/api/vps2/files?photo=${encodeURIComponent(personId)}&v=${v}`, {
+    headers: { 'x-vps-profile': profile },
+    cache: 'force-cache',
+  })
+    .then((r) => (r.ok ? r.blob() : null))
+    .then((blob) => {
+      if (!blob || blob.size === 0) return null;
+      const objUrl = URL.createObjectURL(blob);
+      photoUrlCache.set(cacheKey, objUrl);
+      return objUrl;
+    })
+    .catch(() => null)
+    .finally(() => {
+      photoInFlight.delete(cacheKey);
+    });
+
+  photoInFlight.set(cacheKey, req);
+  return req;
+}
 
 export default function ParticipantAvatar({
   person,
@@ -16,35 +48,57 @@ export default function ParticipantAvatar({
   allowUpload?: boolean;
   onClickAvatar?: () => void;
 }) {
-  const [src, setSrc] = useState('');
+  const versionKey = String(person?.photoUpdatedAt || 'v1');
+  const cacheKey = person?.hasPhoto && person?.id ? `${person.id}:${versionKey}` : '';
+  const [src, setSrc] = useState(() => (cacheKey ? photoUrlCache.get(cacheKey) || '' : ''));
+  const [visible, setVisible] = useState(large);
+  const wrapRef = useRef<HTMLSpanElement | null>(null);
   const openPhotoCapture = usePhotoCapture();
 
   useEffect(() => {
-    let current = '';
-    let cancelled = false;
-    setSrc('');
-    if (!person?.hasPhoto || !person?.id) return;
-    const ctrl = new AbortController();
-    const v = encodeURIComponent(String(person.photoUpdatedAt || person.version || ''));
-    fetch(`/api/vps2/files?photo=${encodeURIComponent(person.id)}${v ? `&v=${v}` : ''}`, {
-      headers: { 'x-vps-profile': profile },
-      signal: ctrl.signal,
-      cache: 'no-store',
-    })
-      .then((r) => (r.ok ? r.blob() : null))
-      .then((blob) => {
-        if (blob && !cancelled) {
-          current = URL.createObjectURL(blob);
-          setSrc(current);
+    if (!cacheKey) {
+      setSrc('');
+      return;
+    }
+    const existing = photoUrlCache.get(cacheKey);
+    if (existing) {
+      setSrc(existing);
+      return;
+    }
+    if (visible) return;
+    const node = wrapRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setVisible(true);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisible(true);
+          obs.disconnect();
         }
-      })
-      .catch(() => {});
+      },
+      { rootMargin: '160px' }
+    );
+    obs.observe(node);
+    return () => obs.disconnect();
+  }, [cacheKey, visible]);
+
+  useEffect(() => {
+    if (!cacheKey || !visible) return;
+    const existing = photoUrlCache.get(cacheKey);
+    if (existing) {
+      setSrc(existing);
+      return;
+    }
+    let cancelled = false;
+    fetchCachedPhoto(person.id, versionKey, profile).then((url) => {
+      if (!cancelled && url) setSrc(url);
+    });
     return () => {
       cancelled = true;
-      ctrl.abort();
-      if (current) URL.revokeObjectURL(current);
     };
-  }, [person?.id, person?.hasPhoto, person?.photoUpdatedAt, person?.version, profile]);
+  }, [cacheKey, visible, person?.id, versionKey, profile]);
 
   const initials = String(person?.name || '')
     .split(' ')
@@ -56,7 +110,7 @@ export default function ParticipantAvatar({
   const canShowPlus = Boolean(allowUpload && openPhotoCapture && person?.id);
 
   return (
-    <span className={'avatar-photo-wrap' + (large ? ' is-large' : '')}>
+    <span ref={wrapRef} className={'avatar-photo-wrap' + (large ? ' is-large' : '')}>
       <span
         className={large ? 'large-avatar' : 'person-avatar'}
         onClick={onClickAvatar}
