@@ -106,10 +106,10 @@ export default function GiftPanel({
 }) {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<'natal' | 'todos'>('natal');
-  const [viewMode, setViewMode] = useState<'assinaturas' | 'entrega'>('assinaturas');
+  const [viewMode, setViewMode] = useState<'assinaturas' | 'entrega' | 'nao_entregue'>('assinaturas');
   const [pendingFilter, setPendingFilter] = useState<'all' | 'pending' | 'clear'>('all');
   const [signedFilter, setSignedFilter] = useState<'all' | 'signed' | 'unsigned'>('all');
-  const [deliveryFilter, setDeliveryFilter] = useState<'all' | 'delivered' | 'pending'>('all');
+  const [deliveryFilter, setDeliveryFilter] = useState<'all' | 'delivered' | 'not_delivered' | 'pending'>('all');
   const [selectedClasses, setSelectedClasses] = useState<string[]>([]);
   const [signingId, setSigningId] = useState<string | null>(null);
   const [deliveringId, setDeliveringId] = useState<string | null>(null);
@@ -226,8 +226,16 @@ export default function GiftPanel({
   const signedInScope = useMemo(() => baseScoped.filter((g: Row) => Boolean(g.guardianSigned)).length, [baseScoped]);
   const unsignedInScope = baseScoped.length - signedInScope;
   const signedPercent = baseScoped.length > 0 ? Math.round((signedInScope / baseScoped.length) * 100) : 0;
+  const isNotDeliveredStatus = (s?: string) => {
+    const v = String(s || '').trim().toLowerCase();
+    return v === 'nao_entregue' || v === 'não entregue';
+  };
   const deliveredInScope = useMemo(
     () => baseScoped.filter((g: Row) => String(g.status || '').trim().toLowerCase() === 'entregue').length,
+    [baseScoped]
+  );
+  const notDeliveredInScope = useMemo(
+    () => baseScoped.filter((g: Row) => isNotDeliveredStatus(g.status)).length,
     [baseScoped]
   );
   const undeliveredInScope = baseScoped.length - deliveredInScope;
@@ -237,9 +245,12 @@ export default function GiftPanel({
     const list = baseScoped.filter((g: Row) => {
       const signed = Boolean(g.guardianSigned);
       const delivered = String(g.status || '').trim().toLowerCase() === 'entregue';
+      const notDelivered = isNotDeliveredStatus(g.status);
+      if (viewMode === 'nao_entregue' && !notDelivered) return false;
       if (signedFilter === 'signed' && !signed) return false;
       if (signedFilter === 'unsigned' && signed) return false;
       if (deliveryFilter === 'delivered' && !delivered) return false;
+      if (deliveryFilter === 'not_delivered' && !notDelivered) return false;
       if (deliveryFilter === 'pending' && delivered) return false;
       return true;
     });
@@ -250,7 +261,7 @@ export default function GiftPanel({
       const cb = resolveTeacherForPerson(pb).regularClassName || 'ZZZ';
       return ca.localeCompare(cb, 'pt-BR') || String(pa.name || '').localeCompare(String(pb.name || ''), 'pt-BR');
     });
-  }, [baseScoped, signedFilter, deliveryFilter]);
+  }, [baseScoped, signedFilter, deliveryFilter, viewMode]);
 
   async function updateGuardianSignature(g: Row, nextSigned: boolean) {
     if (!canSave || Boolean(g.guardianSigned) === nextSigned) return;
@@ -272,9 +283,10 @@ export default function GiftPanel({
     }
   }
 
-  async function updateGiftDelivery(g: Row, nextDelivered: boolean) {
-    const curDelivered = String(g.status || '').trim().toLowerCase() === 'entregue';
-    if (!canMarkDelivered || curDelivered === nextDelivered) return;
+  async function updateGiftDeliveryStatus(g: Row, nextStatus: 'entregue' | 'nao_entregue' | 'pendente') {
+    const curStatus = String(g.status || '').trim().toLowerCase();
+    const normalizedCur = curStatus === 'entregue' ? 'entregue' : isNotDeliveredStatus(curStatus) ? 'nao_entregue' : 'pendente';
+    if (!canMarkDelivered || normalizedCur === nextStatus) return;
     setDeliveringId(g.id);
     try {
       await act(
@@ -283,10 +295,14 @@ export default function GiftPanel({
           kind: 'gifts',
           data: {
             ...g,
-            status: nextDelivered ? 'entregue' : 'pendente',
+            status: nextStatus,
           },
         },
-        nextDelivered ? 'Presente marcado como entregue!' : 'Entrega marcada como pendente.'
+        nextStatus === 'entregue'
+          ? 'Presente marcado como entregue!'
+          : nextStatus === 'nao_entregue'
+            ? 'Presente marcado como não entregue.'
+            : 'Entrega marcada como pendente.'
       );
     } finally {
       setDeliveringId(null);
@@ -319,15 +335,16 @@ export default function GiftPanel({
       ].filter(Boolean);
       const signed = Boolean(g.guardianSigned);
       const delivered = String(g.status || '').trim().toLowerCase() === 'entregue';
+      const notDelivered = isNotDeliveredStatus(g.status);
       return {
         'Código': [p.codeBr, p.codeVps].filter(Boolean).join(' / ') || p.id,
         'Participante': p.name || '',
         'Assinatura do responsável': signed ? 'Assinado' : 'Sem assinatura',
         'Assinado em': signed ? formatSignedDate(g.guardianSignedAt) : '',
         'Assinado por': signed ? g.guardianSignedBy || '' : '',
-        'Entrega do presente': delivered ? 'Entregue' : 'Pendente',
-        'Entregue em': delivered ? formatSignedDate(g.deliveredAt) : '',
-        'Entregue por': delivered ? g.deliveredBy || '' : '',
+        'Entrega do presente': delivered ? 'Entregue' : notDelivered ? 'Não entregue' : 'Pendente',
+        'Entregue em': delivered ? formatSignedDate(g.deliveredAt) : notDelivered ? formatSignedDate(g.notDeliveredAt) : '',
+        'Entregue por': delivered ? g.deliveredBy || '' : notDelivered ? g.notDeliveredBy || '' : '',
         'Turma': classLabel,
         'Professora': teacherName,
         'Pendências': pend.hasPending ? (pendTags.length ? `Com pendência (${pendTags.join(', ')})` : 'Com pendência ativa') : 'Sem pendências',
@@ -526,16 +543,16 @@ export default function GiftPanel({
             Todos os presentes ({activeGifts.length})
           </button>
         </div>
-        {canMarkDelivered && (
-          <div className="tabs" style={{ marginBottom: 0 }}>
-            <button
-              type="button"
-              className={viewMode === 'assinaturas' ? 'active' : ''}
-              onClick={() => setViewMode('assinaturas')}
-            >
-              <PenLine size={14} style={{ marginRight: 5, verticalAlign: -2 }} />
-              Presentes e Assinaturas ({signedInScope}/{baseScoped.length})
-            </button>
+        <div className="tabs" style={{ marginBottom: 0 }}>
+          <button
+            type="button"
+            className={viewMode === 'assinaturas' ? 'active' : ''}
+            onClick={() => setViewMode('assinaturas')}
+          >
+            <PenLine size={14} style={{ marginRight: 5, verticalAlign: -2 }} />
+            Presentes e Assinaturas ({signedInScope}/{baseScoped.length})
+          </button>
+          {canMarkDelivered && (
             <button
               type="button"
               className={viewMode === 'entrega' ? 'active' : ''}
@@ -544,8 +561,16 @@ export default function GiftPanel({
               <PackageCheck size={14} style={{ marginRight: 5, verticalAlign: -2 }} />
               Entrega de Presentes ({deliveredInScope}/{baseScoped.length})
             </button>
-          </div>
-        )}
+          )}
+          <button
+            type="button"
+            className={viewMode === 'nao_entregue' ? 'active' : ''}
+            onClick={() => setViewMode('nao_entregue')}
+          >
+            <X size={14} style={{ marginRight: 5, verticalAlign: -2 }} />
+            Não entregues ({notDeliveredInScope})
+          </button>
+        </div>
       </div>
 
       {/* Resumo unificado: Assinaturas + Entregas em tempo real */}
@@ -590,6 +615,24 @@ export default function GiftPanel({
         </button>
         <button
           type="button"
+          className={'gift-kpi-card tone-red' + (deliveryFilter === 'not_delivered' || viewMode === 'nao_entregue' ? ' is-active' : '')}
+          onClick={() => {
+            if (viewMode === 'nao_entregue') {
+              setViewMode('assinaturas');
+              setDeliveryFilter('all');
+            } else {
+              setDeliveryFilter(deliveryFilter === 'not_delivered' ? 'all' : 'not_delivered');
+            }
+          }}
+        >
+          <small>
+            <X size={14} /> NÃO ENTREGUES
+          </small>
+          <strong>{notDeliveredInScope}</strong>
+          <span>Clique para filtrar</span>
+        </button>
+        <button
+          type="button"
           className={'gift-kpi-card tone-amber' + (deliveryFilter === 'pending' ? ' is-active' : '')}
           onClick={() => setDeliveryFilter(deliveryFilter === 'pending' ? 'all' : 'pending')}
         >
@@ -619,6 +662,7 @@ export default function GiftPanel({
         <select aria-label="Filtrar por entrega do presente" value={deliveryFilter} onChange={(e) => setDeliveryFilter(e.target.value as any)}>
           <option value="all">Entrega: Todas ({baseScoped.length})</option>
           <option value="delivered">Entregues ({deliveredInScope})</option>
+          <option value="not_delivered">Não entregues ({notDeliveredInScope})</option>
           <option value="pending">Falta entregar ({undeliveredInScope})</option>
         </select>
         <select aria-label="Filtrar por pendências" value={pendingFilter} onChange={(e) => setPendingFilter(e.target.value as any)}>
@@ -706,12 +750,13 @@ export default function GiftPanel({
               const { classLabel, teacherName } = resolveTeacherForPerson(p);
               const signed = Boolean(g.guardianSigned);
               const delivered = String(g.status || '').trim().toLowerCase() === 'entregue';
+              const notDelivered = isNotDeliveredStatus(g.status);
               const isDelivering = deliveringId === g.id;
               const isSigning = signingId === g.id;
               const pend = state.participantPendingSummary?.[p.id] || { hasPending: false };
               const participantCode = [p.codeBr, p.codeVps].filter(Boolean).join(' · ') || 'Sem código';
               return (
-                <article key={g.id} className={'gift-delivery-card' + (delivered ? ' is-delivered' : '')}>
+                <article key={g.id} className={'gift-delivery-card' + (delivered ? ' is-delivered' : notDelivered ? ' is-not-delivered' : '')}>
                   <div className="person-cell" style={{ alignItems: 'center' }}>
                     <ParticipantAvatar person={p} profile={profile} />
                     <div style={{ minWidth: 0 }}>
@@ -753,12 +798,22 @@ export default function GiftPanel({
                         checked={delivered}
                         disabled={busy || isDelivering}
                         aria-label={`Entregue: ${p.name}`}
-                        onChange={(e) => updateGiftDelivery(g, e.currentTarget.checked)}
+                        onChange={(e) => updateGiftDeliveryStatus(g, e.currentTarget.checked ? 'entregue' : 'pendente')}
                       />
                       <span>Entregue</span>
                     </label>
+                    <label className={'badge gift-check-pill ' + (notDelivered ? 'red' : 'gray')}>
+                      <input
+                        type="checkbox"
+                        checked={notDelivered}
+                        disabled={busy || isDelivering}
+                        aria-label={`Não entregue: ${p.name}`}
+                        onChange={(e) => updateGiftDeliveryStatus(g, e.currentTarget.checked ? 'nao_entregue' : 'pendente')}
+                      />
+                      <span>Não entregue</span>
+                    </label>
                   </div>
-                  {(signed && g.guardianSignedAt) || (delivered && g.deliveredAt) ? (
+                  {(signed && g.guardianSignedAt) || (delivered && g.deliveredAt) || (notDelivered && g.notDeliveredAt) ? (
                     <div className="gift-check-meta">
                       {signed && g.guardianSignedAt && (
                         <span>
@@ -770,6 +825,12 @@ export default function GiftPanel({
                         <span>
                           Entregue em {formatSignedDate(g.deliveredAt)}
                           {g.deliveredBy ? ` · ${firstName(g.deliveredBy)}` : ''}
+                        </span>
+                      )}
+                      {notDelivered && g.notDeliveredAt && (
+                        <span>
+                          Não entregue em {formatSignedDate(g.notDeliveredAt)}
+                          {g.notDeliveredBy ? ` · ${firstName(g.notDeliveredBy)}` : ''}
                         </span>
                       )}
                     </div>
@@ -812,6 +873,7 @@ export default function GiftPanel({
               ].filter(Boolean);
               const signed = Boolean(g.guardianSigned);
               const delivered = String(g.status || '').trim().toLowerCase() === 'entregue';
+              const notDelivered = isNotDeliveredStatus(g.status);
 
               return (
                 <tr key={g.id}>
@@ -852,23 +914,35 @@ export default function GiftPanel({
                           </span>
                         )}
                         {canMarkDelivered ? (
-                          <label className={'badge gift-check-pill ' + (delivered ? 'blue' : 'gray')}>
-                            <input
-                              type="checkbox"
-                              checked={delivered}
-                              disabled={busy || deliveringId === g.id}
-                              aria-label={`Entregue: ${p.name}`}
-                              onChange={(e) => updateGiftDelivery(g, e.currentTarget.checked)}
-                            />
-                            <span>Entregue</span>
-                          </label>
+                          <>
+                            <label className={'badge gift-check-pill ' + (delivered ? 'blue' : 'gray')}>
+                              <input
+                                type="checkbox"
+                                checked={delivered}
+                                disabled={busy || deliveringId === g.id}
+                                aria-label={`Entregue: ${p.name}`}
+                                onChange={(e) => updateGiftDeliveryStatus(g, e.currentTarget.checked ? 'entregue' : 'pendente')}
+                              />
+                              <span>Entregue</span>
+                            </label>
+                            <label className={'badge gift-check-pill ' + (notDelivered ? 'red' : 'gray')}>
+                              <input
+                                type="checkbox"
+                                checked={notDelivered}
+                                disabled={busy || deliveringId === g.id}
+                                aria-label={`Não entregue: ${p.name}`}
+                                onChange={(e) => updateGiftDeliveryStatus(g, e.currentTarget.checked ? 'nao_entregue' : 'pendente')}
+                              />
+                              <span>Não entregue</span>
+                            </label>
+                          </>
                         ) : (
-                          <span className={'badge ' + (delivered ? 'blue' : 'gray')}>
-                            {delivered ? 'Entregue' : 'Pendente'}
+                          <span className={'badge ' + (delivered ? 'blue' : notDelivered ? 'red' : 'gray')}>
+                            {delivered ? 'Entregue' : notDelivered ? 'Não entregue' : 'Pendente'}
                           </span>
                         )}
                       </div>
-                      {(signed && g.guardianSignedAt) || (delivered && g.deliveredAt) ? (
+                      {(signed && g.guardianSignedAt) || (delivered && g.deliveredAt) || (notDelivered && g.notDeliveredAt) ? (
                         <div className="gift-check-meta">
                           {signed && g.guardianSignedAt && (
                             <span>
@@ -880,6 +954,12 @@ export default function GiftPanel({
                             <span>
                               Entregue: {formatSignedDate(g.deliveredAt)}
                               {g.deliveredBy ? ` (${firstName(g.deliveredBy)})` : ''}
+                            </span>
+                          )}
+                          {notDelivered && g.notDeliveredAt && (
+                            <span>
+                              Não entregue: {formatSignedDate(g.notDeliveredAt)}
+                              {g.notDeliveredBy ? ` (${firstName(g.notDeliveredBy)})` : ''}
                             </span>
                           )}
                         </div>

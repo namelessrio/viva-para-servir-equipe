@@ -668,6 +668,9 @@ tbody tr{transition:background .14s ease}
 .gift-kpi-card.tone-amber{border-color:rgba(194,65,12,.32);background:rgba(194,65,12,.07)}
 .gift-kpi-card.tone-amber small,.gift-kpi-card.tone-amber strong{color:#c2410c}
 .gift-kpi-card.tone-amber.is-active{border:2px solid #c2410c;box-shadow:0 0 0 3px rgba(194,65,12,.14)}
+.gift-kpi-card.tone-red{border-color:rgba(220,38,38,.32);background:rgba(220,38,38,.07)}
+.gift-kpi-card.tone-red small,.gift-kpi-card.tone-red strong{color:#dc2626}
+.gift-kpi-card.tone-red.is-active{border:2px solid #dc2626;box-shadow:0 0 0 3px rgba(220,38,38,.14)}
 :root[data-theme="dark"] .gift-kpi-card{background:rgba(255,255,255,.04);border-color:#2e2e38}
 :root[data-theme="dark"] .gift-kpi-card.tone-green{background:rgba(21,128,61,.15)}
 :root[data-theme="dark"] .gift-kpi-card.tone-green small,:root[data-theme="dark"] .gift-kpi-card.tone-green strong{color:#86efac}
@@ -675,6 +678,8 @@ tbody tr{transition:background .14s ease}
 :root[data-theme="dark"] .gift-kpi-card.tone-blue small,:root[data-theme="dark"] .gift-kpi-card.tone-blue strong{color:#93c5fd}
 :root[data-theme="dark"] .gift-kpi-card.tone-amber{background:rgba(234,88,12,.16)}
 :root[data-theme="dark"] .gift-kpi-card.tone-amber small,:root[data-theme="dark"] .gift-kpi-card.tone-amber strong{color:#fdba74}
+:root[data-theme="dark"] .gift-kpi-card.tone-red{background:rgba(220,38,38,.16)}
+:root[data-theme="dark"] .gift-kpi-card.tone-red small,:root[data-theme="dark"] .gift-kpi-card.tone-red strong{color:#fca5a5}
 
 .gift-class-box{margin-bottom:14px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:rgba(103,67,162,.03)}
 .gift-class-head{display:flex;flex-wrap:wrap;align-items:center;gap:7px;margin-bottom:8px;font-size:13px}
@@ -692,6 +697,7 @@ tbody tr{transition:background .14s ease}
 .gift-check-pill input[type="checkbox"]{width:17px;height:17px;min-height:0;padding:0;margin:0;flex-shrink:0;cursor:pointer;accent-color:currentColor}
 .gift-check-pill.green{border-color:rgba(21,128,61,.35)}
 .gift-check-pill.blue{border-color:rgba(29,78,216,.35)}
+.gift-check-pill.red{border-color:rgba(220,38,38,.4)}
 .gift-check-pill.gray{border-color:#d4d6e0}
 :root[data-theme="dark"] .gift-check-pill.gray{border-color:#3c3c4a}
 .gift-check-meta{display:flex;flex-wrap:wrap;gap:8px;font-size:11.5px;color:var(--muted)}
@@ -700,9 +706,11 @@ tbody tr{transition:background .14s ease}
 .gift-delivery-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px}
 .gift-delivery-card{padding:14px;border-radius:14px;border:1px solid var(--line);background:#fff;display:flex;flex-direction:column;gap:10px;transition:border-color .15s,background .15s}
 .gift-delivery-card.is-delivered{border:2px solid #2563eb;background:rgba(37,99,235,.05)}
+.gift-delivery-card.is-not-delivered{border:2px solid #dc2626;background:rgba(220,38,38,.05)}
 .gift-check-group.is-delivery .gift-check-pill{flex:1;justify-content:center;min-height:44px;font-size:14px !important}
 :root[data-theme="dark"] .gift-delivery-card{background:#212128;border-color:#2e2e38}
 :root[data-theme="dark"] .gift-delivery-card.is-delivered{border-color:#60a5fa;background:rgba(37,99,235,.14)}
+:root[data-theme="dark"] .gift-delivery-card.is-not-delivered{border-color:#f87171;background:rgba(220,38,38,.14)}
 
 /* Responsividade total para telefone em Presentes e no aplicativo inteiro */
 html,body,.main-shell,main{max-width:100%;overflow-x:clip}

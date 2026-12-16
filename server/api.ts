@@ -206,25 +206,37 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
     b.guardianSignedAt='';
     b.guardianSignedBy='';
    }
-   const isDeliveredNow=String(b.status||'').trim().toLowerCase()==='entregue';
+   const rawGiftStatus=String(b.status||'').trim().toLowerCase();
+   const isDeliveredNow=rawGiftStatus==='entregue';
+   const isNotDeliveredNow=rawGiftStatus==='nao_entregue'||rawGiftStatus==='não entregue';
    if(isDeliveredNow){
     b.status='entregue';
     b.deliveredAt=previous?.status==='entregue'&&previous?.deliveredAt?previous.deliveredAt:(str(b.deliveredAt,40)||stamp());
     b.deliveredBy=previous?.status==='entregue'&&previous?.deliveredBy?previous.deliveredBy:(str(b.deliveredBy,100)||u.name);
+    b.notDeliveredAt='';
+    b.notDeliveredBy='';
+   }else if(isNotDeliveredNow){
+    b.status='nao_entregue';
+    b.deliveredAt='';
+    b.deliveredBy='';
+    b.notDeliveredAt=previous?.status==='nao_entregue'&&previous?.notDeliveredAt?previous.notDeliveredAt:(str(b.notDeliveredAt,40)||stamp());
+    b.notDeliveredBy=previous?.status==='nao_entregue'&&previous?.notDeliveredBy?previous.notDeliveredBy:(str(b.notDeliveredBy,100)||u.name);
    }else{
     b.deliveredAt='';
     b.deliveredBy='';
+    b.notDeliveredAt='';
+    b.notDeliveredBy='';
    }
    const actorKey=String(u.username||u.id||'').toLowerCase();
    const isFullGiftManager=isDirector(u)||['doje','doge','valeria','bia'].includes(actorKey);
    if(isAnaActor(u)||isRamonActor(u)){
     if(!previous)fail('A criação de presentes cabe à equipe de gestão.',403);
-    const allowedStatus=isDeliveredNow?'entregue':'pendente';
+    const allowedStatus=isDeliveredNow?'entregue':isNotDeliveredNow?'nao_entregue':'pendente';
     b.status=allowedStatus;
     b.giftCode=previous.giftCode;b.personId=previous.personId;b.description=previous.description;b.pending=previous.pending;b.due=previous.due;b.day=previous.day;b.category=previous.category;b.skipSignatureNotice=previous.skipSignatureNotice;b.legacyFields=previous.legacyFields;
    }else if(!isFullGiftManager){
     if(!previous)fail('A criação de presentes cabe à equipe de gestão.',403);
-    b.giftCode=previous.giftCode;b.personId=previous.personId;b.description=previous.description;b.pending=previous.pending;b.status=previous.status;b.deliveredAt=previous.deliveredAt||'';b.deliveredBy=previous.deliveredBy||'';b.due=previous.due;b.day=previous.day;b.category=previous.category;b.skipSignatureNotice=previous.skipSignatureNotice;b.legacyFields=previous.legacyFields;
+    b.giftCode=previous.giftCode;b.personId=previous.personId;b.description=previous.description;b.pending=previous.pending;b.status=previous.status;b.deliveredAt=previous.deliveredAt||'';b.deliveredBy=previous.deliveredBy||'';b.notDeliveredAt=previous.notDeliveredAt||'';b.notDeliveredBy=previous.notDeliveredBy||'';b.due=previous.due;b.day=previous.day;b.category=previous.category;b.skipSignatureNotice=previous.skipSignatureNotice;b.legacyFields=previous.legacyFields;
    }
   }
   if(kind==='letters'){
