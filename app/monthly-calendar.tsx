@@ -28,6 +28,7 @@ export default function MonthlyCalendar({
   toggleAttendance,
   onSaveLarVisit,
   onOpenPerson,
+  onMonthChange,
   review,
 }: {
   state: any;
@@ -37,9 +38,13 @@ export default function MonthlyCalendar({
   toggleAttendance?: (personId: string, classId: string, day: string, currentMark: any, nextStatus: 'P' | 'F') => void;
   onSaveLarVisit?: (personId: string, classId: string, month: string, slot: 1 | 2, visitDay: string) => Promise<void>;
   onOpenPerson?: (p: any) => void;
+  onMonthChange?: (month: string) => void;
   review: (rows: any[], name: string) => void;
 }) {
   const [month, setMonth] = useState(state.today.slice(0, 7));
+  useEffect(() => {
+    if (month && /^\d{4}-\d{2}$/.test(month)) onMonthChange?.(month);
+  }, [month, onMonthChange]);
   const [error, setError] = useState('');
   const [edit, setEdit] = useState(false);
   const [editClassId, setEditClassId] = useState('');

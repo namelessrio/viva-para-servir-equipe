@@ -111,7 +111,23 @@ async function applyPostChangeDecision(u:Actor,r:any,decision:'aprovada'|'rejeit
 const fail=(message:string,status=400):never=>{throw Object.assign(Error(message),{status})};
 const json=(body:any,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const kinds=['people','classes','attendance','letters','gifts','health','sponsors','requests','replacements','notifications','users','enrollments','points','reviews','rosterChecks','profileUpdates','brRegistrations','monthlyPlans','attendanceNotes','sponsorEvents','noProject','staff'];
-export async function rows(kind:string,archived=false){const r=await db().prepare('SELECT data,version,archived FROM vps2_entities WHERE kind=?'+(archived?'':' AND archived=0')).bind(kind).all();return r.results.map((r:any)=>({...JSON.parse(r.data),version:r.version,archived:!!r.archived}))}
+export async function rows(kind:string,archived=false){const r=await db().prepare('SELECT data,version,archived FROM vps2_entities WHERE kind=?'+(archived?'':' AND archived=0')).bind(kind).all();return r.results.map((r:any)=>{const data=JSON.parse(r.data);data.version=r.version;data.archived=!!r.archived;return data})}
+async function entityRowsByPersonIds(kind:string,personIds:string[]){
+ const ids=[...new Set(personIds.filter(Boolean))];
+ if(!ids.length)return [];
+ const out:any[]=[];
+ for(let i=0;i<ids.length;i+=80){
+  const chunk=ids.slice(i,i+80);
+  const marks=chunk.map(()=>'?').join(',');
+  const r=await db().prepare(`SELECT data,version,archived FROM vps2_entities WHERE kind=? AND archived=0 AND json_extract(data,'$.personId') IN (${marks})`).bind(kind,...chunk).all();
+  for(const row of r.results as any[]){const data=JSON.parse(row.data);data.version=row.version;data.archived=!!row.archived;out.push(data);}
+ }
+ return out;
+}
+async function attendanceByClassDay(classId:string,day:string){
+ const r=await db().prepare("SELECT data,version,archived FROM vps2_entities WHERE kind='attendance' AND archived=0 AND json_extract(data,'$.classId')=? AND json_extract(data,'$.day')=?").bind(classId,day).all();
+ return r.results.map((row:any)=>{const data=JSON.parse(row.data);data.version=row.version;data.archived=!!row.archived;return data;});
+}
 async function get(kind:string,recordId:string){const r:any=await db().prepare('SELECT data,version,archived FROM vps2_entities WHERE id=? AND kind=?').bind(kind+':'+recordId,kind).first();return r?{...JSON.parse(r.data),version:r.version,archived:!!r.archived}:null}
 export async function actor(req:Request):Promise<Actor>{
  const session=readSessionFromRequest(req);
@@ -229,9 +245,11 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
 // A workshop/Sunday presence changes an existing regular absence in that teaching week to P.
 // Original history remains only in the audit trail, not as an absence in the interface.
 async function syncCompensation(u:Actor,personIds:string[]){
- const [attendance,classes,replacements]=await Promise.all([rows('attendance'),rows('classes'),rows('replacements')]);
+ const uniqueIds=[...new Set(personIds.filter(Boolean))];
+ if(!uniqueIds.length)return;
+ const [attendance,classes,replacements]=await Promise.all([entityRowsByPersonIds('attendance',uniqueIds),rows('classes'),entityRowsByPersonIds('replacements',uniqueIds)]);
  const classTypes=new Map(classes.map(c=>[c.id,c.type]));
- for(const personId of [...new Set(personIds)]){
+ for(const personId of uniqueIds){
   const marks=attendance.filter(a=>a.personId===personId),manual=replacements.filter(r=>r.personId===personId&&!r.automatic),automatic=replacements.filter(r=>r.personId===personId&&r.automatic);
   const used=new Set(manual.map(r=>r.sourceId)),taken=new Set(manual.map(r=>r.regularId));
   const sources=marks.filter(a=>a.status==='P'&&(['oficina','regular_jiu','ebd'].includes(classTypes.get(a.classId))||classTypes.get(a.classId)==='regular'&&new Date(a.day+'T12:00:00Z').getUTCDay()===0)).sort((a,b)=>a.day.localeCompare(b.day)||a.id.localeCompare(b.id));
@@ -378,33 +396,38 @@ export function isSameOrigin(req:Request,url:URL){
 async function syncGiftSignatureWeeklyAttendance(u:Actor,gift:any,signed:boolean){
  const person=await get('people',gift.personId);
  if(!person||person.archived||person.status==='inativo')return;
- const [allClasses,allPlans,allNoProject,allAttendance]=await Promise.all([rows('classes'),rows('monthlyPlans'),rows('noProject'),rows('attendance')]);
+ const [allClasses,allPlans,allNoProject,personAttendance]=await Promise.all([rows('classes'),rows('monthlyPlans'),rows('noProject'),entityRowsByPersonIds('attendance',[person.id])]);
  const signedDay=/^\d{4}-\d{2}-\d{2}/.test(String(gift.guardianSignedAt||''))?String(gift.guardianSignedAt).slice(0,10):today();
  const weekStart=monday(signedDay);
  const baseDate=new Date(weekStart+'T12:00:00Z');
  const weekDates=Array.from({length:7},(_,i)=>{const d=new Date(baseDate.getTime()+i*86400000);return d.toISOString().slice(0,10)});
  const months=[...new Set(weekDates.map(d=>d.slice(0,7)))];
  const personClasses=allClasses.filter((c:any)=>(person.classIds||[]).includes(c.id));
+ const at=stamp();
+ const stmts:any[]=[];
  if(!signed){
-  for(const a of allAttendance){
-   if(a.personId===person.id&&a.giftSignedAuto&&a.giftId===gift.id){
-    await write(u,'attendance',a,a,'remover presença automática após desmarcar assinatura de presente',true);
+  for(const a of personAttendance){
+   if(a.giftSignedAuto&&a.giftId===gift.id){
+    const clean={...a};delete clean.version;delete clean.archived;
+    stmts.push(db().prepare("UPDATE vps2_entities SET data=?,version=version+1,archived=1,updated=? WHERE id=? AND kind='attendance'").bind(JSON.stringify(clean),at,'attendance:'+a.id));
+    stmts.push(auditStatement(u,'remover presença automática após desmarcar assinatura de presente','attendance',a.id,a,clean,false));
    }
   }
+  if(stmts.length)await db().batch(stmts);
   return;
  }
  for(const c of personClasses){
   if(c.type==='lar'){
    const mKey=signedDay.slice(0,7);
-   const monthVisits=allAttendance.filter((a:any)=>a.personId===person.id&&a.classId===c.id&&String(a.day||'').startsWith(mKey));
+   const monthVisits=personAttendance.filter((a:any)=>a.classId===c.id&&String(a.day||'').startsWith(mKey));
    if(monthVisits.some((a:any)=>monday(a.day)===weekStart))continue;
    const usedSlots=new Set(monthVisits.map((a:any)=>Number(a.slot||1)));
    const freeSlot=!usedSlots.has(1)?1:(!usedSlots.has(2)?2:0);
    if(!freeSlot)continue;
-   const naturalId=`survival:${person.id}:${c.id}:${mKey}:${freeSlot}`;
-   const old=await get('attendance',naturalId);
-   const next={id:old?.id||naturalId,personId:person.id,classId:c.id,day:signedDay,slot:freeSlot,status:'P',reason:'Presença automática por assinatura de presente na semana',actor:u.id,survivalVisit:true,giftSignedAuto:true,giftId:gift.id,originalStatus:'P',version:old?.archived?undefined:old?.version};
-   await write(u,'attendance',next,old?.archived?null:old,'presença automática semanal por assinatura de presente',false);
+   const recId=`survival:${person.id}:${c.id}:${mKey}:${freeSlot}`;
+   const rec={id:recId,personId:person.id,classId:c.id,day:signedDay,slot:freeSlot,status:'P',reason:'Presença automática por assinatura de presente na semana',actor:u.id,survivalVisit:true,giftSignedAuto:true,giftId:gift.id,originalStatus:'P'};
+   stmts.push(db().prepare("INSERT INTO vps2_entities(id,kind,data,version,archived,updated) VALUES(?,'attendance',?,1,0,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=version+1,archived=0,updated=excluded.updated").bind('attendance:'+recId,JSON.stringify(rec),at));
+   stmts.push(auditStatement(u,'presença automática semanal por assinatura de presente','attendance',recId,null,rec,false));
    continue;
   }
   let targetDays:string[]=[];
@@ -421,14 +444,15 @@ async function syncGiftSignatureWeeklyAttendance(u:Actor,gift:any,signed:boolean
    }
   }
   for(const d of [...new Set(targetDays)]){
-   const naturalId=`${person.id}:${c.id}:${d}:1`;
-   const existing=allAttendance.find((a:any)=>a.personId===person.id&&a.classId===c.id&&a.day===d&&Number(a.slot||1)===1);
-   const old=existing||(await get('attendance',naturalId));
-   if(old&&!old.archived&&old.status==='P'&&!old.giftSignedAuto)continue;
-   const next={id:old?.id||naturalId,personId:person.id,classId:c.id,day:d,slot:1,status:'P',reason:'Presença automática por assinatura de presente na semana',actor:u.id,giftSignedAuto:true,giftId:gift.id,originalStatus:old?.originalStatus||'P',version:old?.archived?undefined:old?.version};
-   await write(u,'attendance',next,old?.archived?null:old,'presença automática semanal por assinatura de presente',false);
+   const existing=personAttendance.find((a:any)=>a.classId===c.id&&a.day===d&&Number(a.slot||1)===1);
+   if(existing&&existing.status==='P'&&!existing.giftSignedAuto)continue;
+   const recId=existing?.id||`${person.id}:${c.id}:${d}:1`;
+   const rec={id:recId,personId:person.id,classId:c.id,day:d,slot:1,status:'P',reason:'Presença automática por assinatura de presente na semana',actor:u.id,giftSignedAuto:true,giftId:gift.id,originalStatus:existing?.originalStatus||'P'};
+   stmts.push(db().prepare("INSERT INTO vps2_entities(id,kind,data,version,archived,updated) VALUES(?,'attendance',?,1,0,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,version=version+1,archived=0,updated=excluded.updated").bind('attendance:'+recId,JSON.stringify(rec),at));
+   stmts.push(auditStatement(u,'presença automática semanal por assinatura de presente','attendance',recId,existing||null,rec,false));
   }
  }
+ if(stmts.length)await db().batch(stmts);
 }
 
 export async function handle(req:Request){try{
@@ -436,6 +460,24 @@ export async function handle(req:Request){try{
  const u=await actor(req),url=new URL(req.url);
  if(req.method==='GET'){
   if(url.searchParams.get('action')==='monthlySummary'){const month=url.searchParams.get('month')||today().slice(0,7);if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail('Mês inválido.');const s=await state(u,month),group=url.searchParams.get('group');return json({rows:s.regularMonthly.filter((r:any)=>!group||r.groupId===group)})}
+  if(url.searchParams.get('action')==='attendanceMonth'){
+   const month=url.searchParams.get('month')||today().slice(0,7);
+   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))fail('Mês inválido.');
+   const [attRes,classes,noProject,replacements,people]=await Promise.all([
+    db().prepare("SELECT json_group_array(json_set(json_remove(data, '$.legacyFields', '$.importSource', '$.importSourceHash'), '$.version', version, '$.archived', json('false'))) AS entries FROM vps2_entities WHERE archived=0 AND kind='attendance' AND json_extract(data,'$.day') LIKE ?").bind(month+'-%').first<{entries:string|null}>(),
+    rows('classes'),
+    rows('noProject'),
+    rows('replacements'),
+    u.role==='professor'?rows('people'):Promise.resolve([]),
+   ]);
+   const rawAtt=attRes?.entries?JSON.parse(attRes.entries):[];
+   const effective=compensatedAttendance(rawAtt.filter((a:any)=>!cancelledDay(a.day,a.classId,noProject)),classes,replacements);
+   if(u.role==='professor'){
+    const ownIds=new Set(people.filter((p:any)=>ownPerson(u,p)).map((p:any)=>p.id));
+    return json({month,attendance:effective.attendance.filter((a:any)=>ownIds.has(a.personId)&&u.groups.includes(a.classId)),replacements:effective.replacements.filter((r:any)=>ownIds.has(r.personId))});
+   }
+   return json({month,attendance:effective.attendance,replacements:effective.replacements});
+  }
   if(url.searchParams.get('action')==='revision')return json({revision:await globalRevision()+':'+today()+':'+(Number(new Intl.DateTimeFormat('en-GB',{timeZone:'America/Sao_Paulo',hour:'2-digit',hour12:false}).format(new Date()))>=18?'closed':'open')});
   if(url.searchParams.get('action')==='export'){
    const kind=url.searchParams.get('kind')||'';if(!can(u,'export',kind==='monthlyAttendance'?'attendance':kind))fail('Este perfil não pode exportar esses dados.',403);
@@ -599,8 +641,12 @@ export async function handle(req:Request){try{
  }
  if(b.action==='attendance'){
   if(!Array.isArray(b.entries)||b.entries.length>500||!b.entries.length)fail('Selecione as marcações da turma.');if(!can(u,'save','attendance'))fail('Chamada não autorizada.',403);
-  const existingAttendance=await rows('attendance');const checked:any[]=[];for(const entry of b.entries){const naturalId=entry.personId+':'+b.classId+':'+b.day+':'+(b.slot||1);const old=await get('attendance',naturalId)||existingAttendance.find(a=>a.personId===entry.personId&&a.classId===b.classId&&a.day===b.day&&Number(a.slot||1)===Number(b.slot||1));const entryId=old?.id||naturalId;const value=await validate(u,'attendance',{...entry,id:entryId,classId:b.classId,day:b.day,slot:b.slot||1,version:entry.version},old);checked.push({value,old})}
-  const records=[];let saved=0;try{for(const {value,old}of checked){records.push(await write(u,'attendance',value,old,'registrar frequência'));saved++}}catch(e:any){return json({error:e.message,saved,total:checked.length,partial:saved>0},e.status||409)}await syncCompensation(u,checked.map(x=>x.value.personId));return json({ok:true,saved,records:(await rows('attendance')).filter(a=>checked.some(x=>x.value.personId===a.personId)&&(u.role!=='professor'||u.groups.includes(a.classId))),replacements:(await rows('replacements')).filter(r=>checked.some(x=>x.value.personId===r.personId))});
+  const existingAttendance=await attendanceByClassDay(str(b.classId,100),str(b.day,10));const checked:any[]=[];for(const entry of b.entries){const naturalId=entry.personId+':'+b.classId+':'+b.day+':'+(b.slot||1);const old=existingAttendance.find(a=>a.id===naturalId||(a.personId===entry.personId&&a.classId===b.classId&&a.day===b.day&&Number(a.slot||1)===Number(b.slot||1)))||await get('attendance',naturalId);const entryId=old?.id||naturalId;const value=await validate(u,'attendance',{...entry,id:entryId,classId:b.classId,day:b.day,slot:b.slot||1,version:entry.version},old);checked.push({value,old})}
+  const records=[];let saved=0;try{for(const {value,old}of checked){records.push(await write(u,'attendance',value,old,'registrar frequência'));saved++}}catch(e:any){return json({error:e.message,saved,total:checked.length,partial:saved>0},e.status||409)}
+  const touchedIds=[...new Set(checked.map(x=>x.value.personId))];
+  await syncCompensation(u,touchedIds);
+  const [updatedAtt,updatedRep]=await Promise.all([entityRowsByPersonIds('attendance',touchedIds),entityRowsByPersonIds('replacements',touchedIds)]);
+  return json({ok:true,saved,records:updatedAtt.filter(a=>u.role!=='professor'||u.groups.includes(a.classId)),replacements:updatedRep});
  }
  if(b.action==='larVisit'){
   if(!can(u,'save','attendance'))fail('Lançamento não autorizado.',403);
@@ -611,9 +657,9 @@ export async function handle(req:Request){try{
   if(!p||p.archived)fail('Participante não encontrado.',404);
   if(!g||g.type!=='lar'||!p.classIds?.includes(g.id)||(u.role==='professor'&&!u.groups.includes(g.id)))fail('Turma de atendimento no lar não autorizada.',403);
   if(!ownPerson(u,p))fail('Participante fora das suas turmas.',403);
-  const existingAttendance=await rows('attendance');
   const naturalId=`survival:${personId}:${classId}:${month}:${slot}`;
-  const old=await get('attendance',naturalId)||existingAttendance.find(a=>a.personId===personId&&a.classId===classId&&String(a.day||'').startsWith(month)&&Number(a.slot||1)===slot);
+  const personAtt=await entityRowsByPersonIds('attendance',[personId]);
+  const old=await get('attendance',naturalId)||personAtt.find(a=>a.classId===classId&&String(a.day||'').startsWith(month)&&Number(a.slot||1)===slot);
   if(!day){
    if(old&&!old.archived)await write(u,'attendance',old,old,`remover data de atendimento no lar ${slot}`,true);
    return json({ok:true,cleared:true});
@@ -626,7 +672,11 @@ export async function handle(req:Request){try{
   return json({ok:true,record:saved});
  }
  if(b.action==='replace'){
-  if(!can(u,'replace','attendance'))fail('Reposição não autorizada.',403);const rs=await rows('attendance'),classes=await rows('classes'),replacements=await rows('replacements');const value=validateReplacement(rs,classes,replacements,b.regularId,b.sourceId,today());const p=await get('people',value.personId);if(!ownPerson(u,p))fail('Participante fora do seu acesso.',403);if(u.role==='professor')fail('A reposição é aplicada pela gestão.',403);return json({ok:true,record:await write(u,'replacements',{...value,id:id(),reason:required(b.reason,'a justificativa',1000),actor:u.id},null,'aplicar reposição')});
+  if(!can(u,'replace','attendance'))fail('Reposição não autorizada.',403);
+  const [regMark,srcMark,classes]=await Promise.all([get('attendance',str(b.regularId,200)),get('attendance',str(b.sourceId,200)),rows('classes')]);
+  const rs=[regMark,srcMark].filter((x):x is any=>Boolean(x&&!x.archived));
+  const replacements=regMark?.personId?await entityRowsByPersonIds('replacements',[regMark.personId]):[];
+  const value=validateReplacement(rs,classes,replacements,b.regularId,b.sourceId,today());const p=await get('people',value.personId);if(!ownPerson(u,p))fail('Participante fora do seu acesso.',403);if(u.role==='professor')fail('A reposição é aplicada pela gestão.',403);return json({ok:true,record:await write(u,'replacements',{...value,id:id(),reason:required(b.reason,'a justificativa',1000),actor:u.id},null,'aplicar reposição')});
  }
  if(b.action==='workshopChange'){
   const p=await get('people',str(b.personId,100)),fromId=str(b.fromId,100),toId=str(b.toId,100),reason=required(b.reason,'o motivo',2000);
@@ -658,7 +708,7 @@ export async function handle(req:Request){try{
  }
  if(b.action==='archives'){if(!isDirector(u))fail('Acesso não autorizado.',403);const records=(await db().prepare('SELECT kind,data,version FROM vps2_entities WHERE archived=1').all()).results.map((r:any)=>({kind:r.kind,...JSON.parse(r.data),version:r.version}));return json({records})}
  if(b.action==='restore'){if(!isDirector(u))fail('Acesso não autorizado.',403);const old=await get(b.kind,b.id);if(!old?.archived)fail('Registro não arquivado.');return json({ok:true,record:await write(u,b.kind,{...old,restoredAt:stamp()},old,'restaurar',false)})}
- if(b.action==='user'){if(b.data?.password&&String(b.data.password).length>=6){b.data.passwordHash=hashPassword(String(b.data.password));}if(b.data)delete b.data.password;
+ if(b.action==='user'){if(b.data?.password&&String(b.data.password).length>=6){b.data.passwordHash=await hashPassword(String(b.data.password));}if(b.data)delete b.data.password;
   if(!isDirector(u))fail('Somente a direção pode alterar acessos.',403);const old=await get('users',b.data?.id);if(!old)fail('Perfil de teste não encontrado.');if(old.id==='daniel'&&(b.data.role!=='diretor'||b.data.active===false))fail('A direção deve manter seu acesso ativo.');const allowed=['gestao','acompanhamento','professor','consulta','estagiario'];if(!(old.id==='daniel'&&b.data.role==='diretor')&&!allowed.includes(b.data.role))fail('Perfil inválido.');const email=str(b.data.email??old.email,254).toLowerCase();if(email&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))fail('E-mail inválido.');if(email&&(await rows('users')).some(x=>x.id!==old.id&&x.email===email))fail('Conta já vinculada a outro perfil.');if(b.data.birth&&(!validDay(b.data.birth)||b.data.birth>=today()))fail('Nascimento inválido.');if(b.data.cpf&&b.data.cpf!==old.cpf&&!validCPF(String(b.data.cpf)))fail('CPF inválido.');const groups=Array.isArray(b.data.groups)?b.data.groups:[];const classes=await rows('classes');if(groups.some((g:string)=>!classes.some(c=>c.id===g)))fail('Turma inválida.');const saved=await write(u,'users',{...old,version:b.data.version,name:required(b.data.name??old.name,'o nome',150),birth:str(b.data.birth??old.birth,10),cpf:str(b.data.cpf??old.cpf,20),phone:str(b.data.phone??old.phone,100),notes:str(b.data.notes??old.notes,3000),role:b.data.role,email,groups,active:!!b.data.active,passwordHash:b.data.passwordHash??old.passwordHash},old,'alterar permissão');const {passwordHash,...safeRecord}=saved as any;return json({ok:true,record:{...safeRecord,hasPassword:Boolean(passwordHash)}});
  }
  if(['importPreview','importApply'].includes(b.action)){

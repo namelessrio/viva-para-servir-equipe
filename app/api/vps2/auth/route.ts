@@ -199,7 +199,7 @@ export async function POST(req: Request) {
         );
       }
 
-      await saveUserPasswordHash(user, hashPassword(newPassword));
+      await saveUserPasswordHash(user, await hashPassword(newPassword));
       return issueSessionResponse(user, isSecure);
     }
 
@@ -219,16 +219,26 @@ export async function POST(req: Request) {
 
       let valid = false;
       if (user.passwordHash) {
-        valid = verifyPassword(password, user.passwordHash);
+        valid = await verifyPassword(password, user.passwordHash);
       } else {
-        // Migrated volunteer without a local hash yet: accept their typed password directly,
-        // store its scrypt hash for all future logins, and enter the app immediately.
-        await saveUserPasswordHash(user, hashPassword(password));
-        valid = true;
+        return json({
+          needsActivation: true,
+          username: user.username || user.id,
+          name: user.name,
+          hasCpf: onlyDigits(user.cpf || '').length === 11,
+          hasBirth: /^\d{4}-\d{2}-\d{2}$/.test(String(user.birth || '')),
+        });
       }
 
       if (!valid) {
         return json({ error: 'Usuário ou senha inválidos.' }, 401);
+      }
+
+      // Transparently upgrade legacy scrypt hashes to fast WebCrypto PBKDF2 (<1ms CPU on Cloudflare Workers)
+      if (user.passwordHash && user.passwordHash.startsWith('scrypt:')) {
+        try {
+          await saveUserPasswordHash(user, await hashPassword(password));
+        } catch {}
       }
 
       return issueSessionResponse(user, isSecure);
@@ -252,7 +262,7 @@ export async function POST(req: Request) {
       if (!target) {
         return json({ error: 'Usuário não encontrado.' }, 404);
       }
-      await saveUserPasswordHash(target, hashPassword(newPassword));
+      await saveUserPasswordHash(target, await hashPassword(newPassword));
       return json({ ok: true });
     }
 
@@ -295,7 +305,7 @@ export async function POST(req: Request) {
       const users = await getUsers();
       const user = users.find((u) => u.id === parsed.userId);
       if (!user) return json({ error: 'Usuário não encontrado.' }, 404);
-      await saveUserPasswordHash(user, hashPassword(newPassword));
+      await saveUserPasswordHash(user, await hashPassword(newPassword));
       await runtimeEnv.DB.prepare('DELETE FROM vps2_settings WHERE id = ?')
         .bind(`reset:${resetToken}`)
         .run();

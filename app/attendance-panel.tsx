@@ -84,6 +84,7 @@ export default function AttendancePanel({
   onInstantMark,
   onConfirmClassDay,
   onSaveLarVisit,
+  onMonthChange,
 }: {
   state: Row;
   profile: string;
@@ -101,8 +102,12 @@ export default function AttendancePanel({
   onInstantMark: (p: Row, current: Row | undefined, classId: string, markDay: string, markSlot: number, status: 'P' | 'F') => void;
   onConfirmClassDay: (classId: string, markDay: string, markSlot: number, entries: Array<{ personId: string; status: 'P' | 'F'; version?: number }>) => Promise<void>;
   onSaveLarVisit: (personId: string, classId: string, month: string, slot: 1 | 2, visitDay: string) => Promise<void>;
+  onMonthChange?: (month: string) => void;
 }) {
   const [month, setMonth] = useState(() => (day || state.today).slice(0, 7));
+  useEffect(() => {
+    if (month && /^\d{4}-\d{2}$/.test(month)) onMonthChange?.(month);
+  }, [month, onMonthChange]);
   const [selectedIds, setSelectedIds] = useState<string[]>(() => (group ? [group] : []));
   const [dayByClass, setDayByClass] = useState<Record<string, string>>({});
 

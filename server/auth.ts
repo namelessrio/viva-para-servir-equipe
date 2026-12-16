@@ -11,18 +11,55 @@ export type SessionPayload = {
   exp: number;
 };
 
-export function hashPassword(password: string): string {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return `scrypt:${salt}:${derived}`;
+function deriveKey(password: string, salt: string): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (error, key) => {
+      if (error) reject(error);
+      else resolve(key);
+    });
+  });
 }
 
-export function verifyPassword(password: string, stored: string): boolean {
-  if (!stored || !stored.startsWith('scrypt:')) return false;
+async function derivePbkdf2(password: string, salt: string, iterations = 100000): Promise<Buffer> {
+  const enc = new TextEncoder();
+  const baseKey = await globalThis.crypto.subtle.importKey(
+    'raw',
+    enc.encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits']
+  );
+  const bits = await globalThis.crypto.subtle.deriveBits(
+    { name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations },
+    baseKey,
+    256
+  );
+  return Buffer.from(bits);
+}
+
+export async function hashPassword(password: string): Promise<string> {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = (await derivePbkdf2(password, salt, 100000)).toString('hex');
+  return `pbkdf2:100000:${salt}:${derived}`;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  if (!stored) return false;
+  if (stored.startsWith('pbkdf2:')) {
+    const parts = stored.split(':');
+    if (parts.length !== 4) return false;
+    const iterations = Number(parts[1]) || 100000;
+    const salt = parts[2];
+    const expected = Buffer.from(parts[3], 'hex');
+    const derived = await derivePbkdf2(password, salt, iterations);
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+  if (!stored.startsWith('scrypt:')) return false;
   const parts = stored.split(':');
   if (parts.length !== 3) return false;
   const [, salt, expectedHex] = parts;
-  const derived = crypto.scryptSync(password, salt, 64);
+  const derived = await deriveKey(password, salt);
   const expected = Buffer.from(expectedHex, 'hex');
   if (derived.length !== expected.length) return false;
   return crypto.timingSafeEqual(derived, expected);
