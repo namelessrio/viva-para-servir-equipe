@@ -548,95 +548,60 @@ export default function GiftPanel({
       </div>
 
       {/* Resumo unificado: Assinaturas + Entregas em tempo real */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
-          gap: 10,
-          marginBottom: 14,
-        }}
-      >
+      <div className="gift-kpi-grid">
         <button
           type="button"
+          className={'gift-kpi-card' + (signedFilter === 'all' && deliveryFilter === 'all' ? ' is-active' : '')}
           onClick={() => {
             setSignedFilter('all');
             setDeliveryFilter('all');
           }}
-          style={{
-            textAlign: 'left',
-            padding: '10px 14px',
-            borderRadius: 12,
-            border: signedFilter === 'all' && deliveryFilter === 'all' ? '2px solid var(--brand, #6743a2)' : '1px solid var(--line, #e5e7eb)',
-            background: 'var(--surface-2, rgba(103,67,162,0.05))',
-            cursor: 'pointer',
-          }}
         >
-          <small style={{ display: 'block', opacity: 0.75, fontWeight: 600 }}>TOTAL NO FILTRO</small>
-          <strong style={{ fontSize: 20, display: 'block' }}>{baseScoped.length}</strong>
-          <small>{selectedClasses.length ? `${selectedClasses.length} turma(s)` : 'Todas as turmas'}</small>
+          <small>TOTAL NO FILTRO</small>
+          <strong>{baseScoped.length}</strong>
+          <span>{selectedClasses.length ? `${selectedClasses.length} turma(s)` : 'Todas as turmas'}</span>
         </button>
         <button
           type="button"
+          className={'gift-kpi-card tone-green' + (signedFilter === 'signed' ? ' is-active' : '')}
           onClick={() => setSignedFilter(signedFilter === 'signed' ? 'all' : 'signed')}
-          style={{
-            textAlign: 'left',
-            padding: '10px 14px',
-            borderRadius: 12,
-            border: signedFilter === 'signed' ? '2px solid #15803d' : '1px solid rgba(21,128,61,0.35)',
-            background: 'rgba(21,128,61,0.08)',
-            cursor: 'pointer',
-          }}
         >
-          <small style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#15803d', fontWeight: 700 }}>
+          <small>
             <CheckCircle2 size={14} /> ASSINADOS
           </small>
-          <strong style={{ fontSize: 20, display: 'block', color: '#15803d' }}>
-            {signedInScope} <span style={{ fontSize: 13, fontWeight: 600 }}>({signedPercent}%)</span>
+          <strong>
+            {signedInScope} <em>({signedPercent}%)</em>
           </strong>
-          <small>{unsignedInScope} sem assinatura</small>
+          <span>{unsignedInScope} sem assinatura</span>
         </button>
         <button
           type="button"
+          className={'gift-kpi-card tone-blue' + (deliveryFilter === 'delivered' ? ' is-active' : '')}
           onClick={() => setDeliveryFilter(deliveryFilter === 'delivered' ? 'all' : 'delivered')}
-          style={{
-            textAlign: 'left',
-            padding: '10px 14px',
-            borderRadius: 12,
-            border: deliveryFilter === 'delivered' ? '2px solid #1d4ed8' : '1px solid rgba(29,78,216,0.35)',
-            background: 'rgba(29,78,216,0.08)',
-            cursor: 'pointer',
-          }}
         >
-          <small style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#1d4ed8', fontWeight: 700 }}>
+          <small>
             <PackageCheck size={14} /> ENTREGUES
           </small>
-          <strong style={{ fontSize: 20, display: 'block', color: '#1d4ed8' }}>
-            {deliveredInScope} <span style={{ fontSize: 13, fontWeight: 600 }}>({deliveredPercent}%)</span>
+          <strong>
+            {deliveredInScope} <em>({deliveredPercent}%)</em>
           </strong>
-          <small>Clique para ver entregues</small>
+          <span>Clique para filtrar</span>
         </button>
         <button
           type="button"
+          className={'gift-kpi-card tone-amber' + (deliveryFilter === 'pending' ? ' is-active' : '')}
           onClick={() => setDeliveryFilter(deliveryFilter === 'pending' ? 'all' : 'pending')}
-          style={{
-            textAlign: 'left',
-            padding: '10px 14px',
-            borderRadius: 12,
-            border: deliveryFilter === 'pending' ? '2px solid #c2410c' : '1px solid rgba(194,65,12,0.35)',
-            background: 'rgba(194,65,12,0.08)',
-            cursor: 'pointer',
-          }}
         >
-          <small style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#c2410c', fontWeight: 700 }}>
+          <small>
             <Gift size={14} /> FALTA ENTREGAR
           </small>
-          <strong style={{ fontSize: 20, display: 'block', color: '#c2410c' }}>{undeliveredInScope}</strong>
-          <small>Clique para ver pendentes</small>
+          <strong>{undeliveredInScope}</strong>
+          <span>Clique para filtrar</span>
         </button>
       </div>
 
       <div className="filters">
-        <label className="search" style={{ flex: 1, minWidth: 220 }}>
+        <label className="search" style={{ flex: 1, minWidth: 200 }}>
           <Search size={17} />
           <input
             aria-label="Buscar presente"
@@ -664,23 +629,15 @@ export default function GiftPanel({
 
       {/* Filtro multi-turmas: selecione quantas turmas precisar */}
       {sortedClasses.length > 1 && (
-        <div
-          style={{
-            marginBottom: 14,
-            padding: '10px 12px',
-            borderRadius: 12,
-            border: '1px solid var(--line, #e5e7eb)',
-            background: 'var(--surface-2, rgba(103,67,162,0.03))',
-          }}
-        >
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-            <strong style={{ fontSize: 13 }}>
-              Filtrar turmas {selectedClasses.length > 0 ? `(${selectedClasses.length} selecionada${selectedClasses.length === 1 ? '' : 's'})` : '(todas)'}:
+        <div className="gift-class-box">
+          <div className="gift-class-head">
+            <strong>
+              Turmas {selectedClasses.length > 0 ? `(${selectedClasses.length} selecionada${selectedClasses.length === 1 ? '' : 's'})` : '(todas)'}:
             </strong>
             <button
               type="button"
               className={'button' + (selectedClasses.length === 0 ? ' primary' : '')}
-              style={{ padding: '4px 10px', fontSize: 12 }}
+              style={{ padding: '4px 10px', fontSize: 12, minHeight: 32 }}
               onClick={() => setSelectedClasses([])}
             >
               Todas
@@ -689,7 +646,7 @@ export default function GiftPanel({
               <button
                 type="button"
                 className="button"
-                style={{ padding: '4px 10px', fontSize: 12 }}
+                style={{ padding: '4px 10px', fontSize: 12, minHeight: 32 }}
                 onClick={() => setSelectedClasses(regularAHIds)}
               >
                 Turmas A a H
@@ -699,7 +656,7 @@ export default function GiftPanel({
               <button
                 type="button"
                 className="button"
-                style={{ padding: '4px 10px', fontSize: 12 }}
+                style={{ padding: '4px 10px', fontSize: 12, minHeight: 32 }}
                 onClick={() => setSelectedClasses(larClassIds)}
               >
                 Atendimento no lar
@@ -712,11 +669,11 @@ export default function GiftPanel({
                 style={{ fontSize: 12, padding: '2px 6px' }}
                 onClick={() => setSelectedClasses([])}
               >
-                Limpar turmas
+                Limpar
               </button>
             )}
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          <div className="gift-class-chips">
             {sortedClasses.map((c: Row) => {
               const active = selectedClasses.includes(c.id);
               return (
@@ -725,16 +682,7 @@ export default function GiftPanel({
                   type="button"
                   onClick={() => toggleClassFilter(c.id)}
                   aria-pressed={active}
-                  style={{
-                    padding: '5px 10px',
-                    borderRadius: 999,
-                    fontSize: 12,
-                    fontWeight: active ? 700 : 500,
-                    cursor: 'pointer',
-                    border: active ? '1.5px solid var(--brand, #6743a2)' : '1px solid var(--line, #d1d5db)',
-                    background: active ? 'var(--brand, #6743a2)' : 'transparent',
-                    color: active ? '#fff' : 'inherit',
-                  }}
+                  className={'gift-class-chip' + (active ? ' active' : '')}
                 >
                   {active ? '✓ ' : ''}
                   {c.name}
@@ -749,9 +697,9 @@ export default function GiftPanel({
       {viewMode === 'entrega' && canMarkDelivered ? (
         <div>
           <p className="notice" style={{ marginBottom: 12 }}>
-            <PackageCheck size={17} /> Pesquise pelo <strong>nome da criança</strong>, <strong>código BR</strong> ou <strong>código VPS</strong>, confira o código no presente e toque em <strong>Marcar como entregue</strong>. Tudo reflete na hora para toda a equipe.
+            <PackageCheck size={17} /> Pesquise pelo <strong>nome da criança</strong>, <strong>código BR</strong> ou <strong>código VPS</strong>, confira o código no presente e marque as caixinhas <strong>Assinado</strong> e <strong>Entregue</strong>. Tudo reflete na hora para toda a equipe.
           </p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
+          <div className="gift-delivery-grid">
             {filtered.map((g: Row) => {
               const p = person(g.personId);
               const { classLabel, teacherName } = resolveTeacherForPerson(p);
@@ -762,85 +710,66 @@ export default function GiftPanel({
               const pend = state.participantPendingSummary?.[p.id] || { hasPending: false };
               const participantCode = [p.codeBr, p.codeVps].filter(Boolean).join(' · ') || 'Sem código';
               return (
-                <article
-                  key={g.id}
-                  style={{
-                    padding: 14,
-                    borderRadius: 14,
-                    border: delivered ? '2px solid #1d4ed8' : '1px solid var(--line, #e5e7eb)',
-                    background: delivered ? 'rgba(29,78,216,0.06)' : 'var(--surface, #fff)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                  }}
-                >
+                <article key={g.id} className={'gift-delivery-card' + (delivered ? ' is-delivered' : '')}>
                   <div className="person-cell" style={{ alignItems: 'center' }}>
                     <ParticipantAvatar person={p} profile={profile} />
                     <div style={{ minWidth: 0 }}>
                       <strong style={{ display: 'block', fontSize: 15 }}>{p.name}</strong>
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 3 }}>
-                        <span className="badge purple" style={{ fontSize: 12, fontWeight: 700 }}>{participantCode}</span>
-                        <span className="badge gray" style={{ fontSize: 11.5 }}>{classLabel}</span>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 3 }}>
+                        <span className="badge purple">{participantCode}</span>
+                        <span className="badge gray">{classLabel}</span>
                       </div>
-                      <small style={{ display: 'block', marginTop: 2 }}>
+                      <small style={{ display: 'block', marginTop: 3 }}>
                         Prof.: {teacherName} · Presente: <strong>{g.giftCode || g.description}</strong>
                       </small>
                     </div>
                   </div>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                    <span className={'badge ' + (signed ? 'green' : 'amber')}>
-                      {signed ? 'Assinado ✓' : 'Sem assinatura'}
-                    </span>
+                    {isChristmasGift(g) && <span className="badge purple">Natal</span>}
                     {pend.hasPending ? (
                       <span className="badge amber">Com pendência</span>
                     ) : (
                       <span className="badge green">Sem pendências</span>
                     )}
-                    {!signed && (
-                      <button
-                        type="button"
-                        className="text-button"
-                        style={{ fontSize: 12, padding: '2px 4px' }}
+                  </div>
+                  <div className="gift-check-group is-delivery">
+                    <label className={'badge gift-check-pill ' + (signed ? 'green' : 'gray')}>
+                      <input
+                        type="checkbox"
+                        checked={signed}
                         disabled={busy || isSigning}
-                        onClick={() => updateGuardianSignature(g, true)}
-                      >
-                        Marcar assinado
-                      </button>
-                    )}
+                        aria-label={`Assinado: ${p.name}`}
+                        onChange={(e) => updateGuardianSignature(g, e.currentTarget.checked)}
+                      />
+                      <span>Assinado</span>
+                    </label>
+                    <label className={'badge gift-check-pill ' + (delivered ? 'blue' : 'gray')}>
+                      <input
+                        type="checkbox"
+                        checked={delivered}
+                        disabled={busy || isDelivering}
+                        aria-label={`Entregue: ${p.name}`}
+                        onChange={(e) => updateGiftDelivery(g, e.currentTarget.checked)}
+                      />
+                      <span>Entregue</span>
+                    </label>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 'auto' }}>
-                    <button
-                      type="button"
-                      className={'button ' + (delivered ? '' : 'primary')}
-                      disabled={busy || isDelivering}
-                      onClick={() => updateGiftDelivery(g, !delivered)}
-                      style={{
-                        flex: 1,
-                        justifyContent: 'center',
-                        padding: '10px 14px',
-                        fontWeight: 700,
-                        ...(delivered
-                          ? { background: '#dbeafe', color: '#1d4ed8', borderColor: '#1d4ed8' }
-                          : {}),
-                      }}
-                    >
-                      {delivered ? (
-                        <>
-                          <Check size={16} /> Entregue ✓ (desfazer)
-                        </>
-                      ) : (
-                        <>
-                          <PackageCheck size={16} /> Marcar como entregue
-                        </>
+                  {(signed && g.guardianSignedAt) || (delivered && g.deliveredAt) ? (
+                    <div className="gift-check-meta">
+                      {signed && g.guardianSignedAt && (
+                        <span>
+                          Assinado em {formatSignedDate(g.guardianSignedAt)}
+                          {g.guardianSignedBy ? ` · ${firstName(g.guardianSignedBy)}` : ''}
+                        </span>
                       )}
-                    </button>
-                  </div>
-                  {delivered && (g.deliveredAt || g.deliveredBy) && (
-                    <small style={{ color: '#1d4ed8', fontSize: 11.5 }}>
-                      Entregue{g.deliveredAt ? ` em ${formatSignedDate(g.deliveredAt)}` : ''}
-                      {g.deliveredBy ? ` por ${firstName(g.deliveredBy)}` : ''}
-                    </small>
-                  )}
+                      {delivered && g.deliveredAt && (
+                        <span>
+                          Entregue em {formatSignedDate(g.deliveredAt)}
+                          {g.deliveredBy ? ` · ${firstName(g.deliveredBy)}` : ''}
+                        </span>
+                      )}
+                    </div>
+                  ) : null}
                 </article>
               );
             })}
@@ -848,14 +777,13 @@ export default function GiftPanel({
           {!filtered.length && <p className="empty">Nenhum presente encontrado neste filtro.</p>}
         </div>
       ) : (
-      <div className="table-wrap">
+      <div className="table-wrap gift-responsive-table">
         <table>
           <thead>
             <tr>
               <th>Participante / Turma</th>
-              <th>Assinatura do responsável</th>
-              <th>Presente e Entrega</th>
-              <th>Pendências do participante</th>
+              <th>Presente e Situação</th>
+              <th>Pendências</th>
               <th>WhatsApp do responsável</th>
             </tr>
           </thead>
@@ -877,11 +805,12 @@ export default function GiftPanel({
                 pend.profileUpdate > 0 ? 'Perfil' : '',
                 pend.gifts > 0 ? 'Presente' : '',
               ].filter(Boolean);
+              const signed = Boolean(g.guardianSigned);
               const delivered = String(g.status || '').trim().toLowerCase() === 'entregue';
 
               return (
                 <tr key={g.id}>
-                  <td>
+                  <td data-label="Participante">
                     <div className="person-cell">
                       <ParticipantAvatar person={p} profile={profile} />
                       <span>
@@ -893,92 +822,68 @@ export default function GiftPanel({
                       </span>
                     </div>
                   </td>
-                  <td>
-                    {(() => {
-                      const signed = Boolean(g.guardianSigned);
-                      const isUpdating = signingId === g.id;
-                      if (!canSave) {
-                        return (
-                          <span className={'badge ' + (signed ? 'green' : 'amber')}>
+                  <td data-label="Presente e Situação">
+                    <div className="gift-status-cell">
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                        <strong>{g.description || g.giftCode}</strong>
+                        {isChristmasGift(g) && <span className="badge purple">Natal</span>}
+                      </div>
+                      <small>{g.giftCode}{g.due ? ` · Prazo: ${g.due.split('-').reverse().join('/')}` : ''}</small>
+                      <div className="gift-check-group">
+                        {canSave ? (
+                          <label className={'badge gift-check-pill ' + (signed ? 'green' : 'gray')}>
+                            <input
+                              type="checkbox"
+                              checked={signed}
+                              disabled={busy || signingId === g.id}
+                              aria-label={`Assinado: ${p.name}`}
+                              onChange={(e) => updateGuardianSignature(g, e.currentTarget.checked)}
+                            />
+                            <span>Assinado</span>
+                          </label>
+                        ) : (
+                          <span className={'badge ' + (signed ? 'green' : 'gray')}>
                             {signed ? 'Assinado' : 'Sem assinatura'}
                           </span>
-                        );
-                      }
-                      return (
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                          <select
-                            aria-label={`Assinatura do responsável de ${p.name}`}
-                            value={signed ? 'signed' : 'unsigned'}
-                            disabled={busy || isUpdating}
-                            onChange={(e) => updateGuardianSignature(g, e.target.value === 'signed')}
-                            style={{
-                              padding: '6px 28px 6px 10px',
-                              borderRadius: 999,
-                              fontWeight: 700,
-                              fontSize: 12.5,
-                              cursor: 'pointer',
-                              border: signed ? '1.5px solid #15803d' : '1.5px solid #c2410c',
-                              backgroundColor: signed ? '#dcfce7' : '#ffedd5',
-                              color: signed ? '#166534' : '#9a3412',
-                              minWidth: 145,
-                            }}
-                          >
-                            <option value="unsigned">Sem assinatura</option>
-                            <option value="signed">Assinado ✓</option>
-                          </select>
+                        )}
+                        {canMarkDelivered ? (
+                          <label className={'badge gift-check-pill ' + (delivered ? 'blue' : 'gray')}>
+                            <input
+                              type="checkbox"
+                              checked={delivered}
+                              disabled={busy || deliveringId === g.id}
+                              aria-label={`Entregue: ${p.name}`}
+                              onChange={(e) => updateGiftDelivery(g, e.currentTarget.checked)}
+                            />
+                            <span>Entregue</span>
+                          </label>
+                        ) : (
+                          <span className={'badge ' + (delivered ? 'blue' : 'gray')}>
+                            {delivered ? 'Entregue' : 'Pendente'}
+                          </span>
+                        )}
+                      </div>
+                      {(signed && g.guardianSignedAt) || (delivered && g.deliveredAt) ? (
+                        <div className="gift-check-meta">
                           {signed && g.guardianSignedAt && (
-                            <small style={{ color: '#15803d', fontSize: 11.5 }}>
-                              Em {formatSignedDate(g.guardianSignedAt)}
-                              {g.guardianSignedBy ? ` · ${firstName(g.guardianSignedBy)}` : ''}
-                            </small>
+                            <span>
+                              Assinado: {formatSignedDate(g.guardianSignedAt)}
+                              {g.guardianSignedBy ? ` (${firstName(g.guardianSignedBy)})` : ''}
+                            </span>
+                          )}
+                          {delivered && g.deliveredAt && (
+                            <span>
+                              Entregue: {formatSignedDate(g.deliveredAt)}
+                              {g.deliveredBy ? ` (${firstName(g.deliveredBy)})` : ''}
+                            </span>
                           )}
                         </div>
-                      );
-                    })()}
-                  </td>
-                  <td>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
-                      <strong>{g.description || g.giftCode}</strong>
-                      <small>{g.giftCode}</small>
-                      {canMarkDelivered ? (
-                        <select
-                          aria-label={`Entrega do presente de ${p.name}`}
-                          value={delivered ? 'entregue' : 'pendente'}
-                          disabled={busy || deliveringId === g.id}
-                          onChange={(e) => updateGiftDelivery(g, e.target.value === 'entregue')}
-                          style={{
-                            padding: '5px 26px 5px 10px',
-                            borderRadius: 999,
-                            fontWeight: 700,
-                            fontSize: 12,
-                            cursor: 'pointer',
-                            border: delivered ? '1.5px solid #1d4ed8' : '1.5px solid #d97706',
-                            backgroundColor: delivered ? '#dbeafe' : '#fef3c7',
-                            color: delivered ? '#1e40af' : '#92400e',
-                            minWidth: 132,
-                          }}
-                        >
-                          <option value="pendente">Pendente</option>
-                          <option value="entregue">Entregue ✓</option>
-                        </select>
-                      ) : (
-                        <div>
-                          {isChristmasGift(g) && <span className="badge purple">Natal</span>}{' '}
-                          <span className={'badge ' + (delivered ? 'blue' : 'amber')}>{delivered ? 'Entregue' : g.status}</span>
-                        </div>
-                      )}
-                      {delivered && (g.deliveredAt || g.deliveredBy) && (
-                        <small style={{ color: '#1d4ed8', fontSize: 11.5 }}>
-                          Em {formatSignedDate(g.deliveredAt)}
-                          {g.deliveredBy ? ` · ${firstName(g.deliveredBy)}` : ''}
-                        </small>
-                      )}
-                      {g.due && <small>Prazo: {g.due.split('-').reverse().join('/')}</small>}
+                      ) : null}
                     </div>
                   </td>
-                  <td>
+                  <td data-label="Pendências">
                     {pend.hasPending ? (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                         <span className="badge amber">Com pendência ativa</span>
                         {!isTeacher && pendTags.length > 0 && <small>{pendTags.join(' · ')}</small>}
                         {isTeacher && <small>Precisa regularizar antes da entrega</small>}
@@ -987,8 +892,8 @@ export default function GiftPanel({
                       <span className="badge green">Sem pendências</span>
                     )}
                   </td>
-                  <td>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                  <td data-label="WhatsApp">
+                    <div className="gift-wa-actions">
                       <button
                         type="button"
                         className="button primary"
