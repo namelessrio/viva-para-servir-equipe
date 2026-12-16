@@ -15,9 +15,10 @@ export function canAssignClassTeachers(u:Actor):boolean{
  const key=(u.username||u.id).toLowerCase();
  return ['doje','doge','valeria','bia'].includes(key);
 }
-export function can(u:Actor,action:string,kind=''):boolean{
+ export function can(u:Actor,action:string,kind=''):boolean{
  if(isDirector(u))return true;
  if(kind==='people'&&action==='view')return true;
+ if(kind==='gifts'&&['view','save'].includes(action))return true;
  const key=(u.username||u.id).toLowerCase();
  const isAna=key==='ana'||u.id==='anna';
  const isRamon=key==='ramon'||u.id==='ramon';
@@ -68,8 +69,9 @@ export function personView(u:Actor,p:any){
  return u.role==='professor'?base:{...p,programs,classIds,kimono};
 }
 export function projectState(u:Actor,all:any){
- const people=all.people.filter((p:any)=>ownPerson(u,p));const ids=new Set(people.map((p:any)=>p.id));
- const result:any={points:(all.points||[]).filter((r:any)=>isDirector(u)||r.userId===u.id||r.username===(u.username||u.id)),enrollments:(all.enrollments||[]).filter((r:any)=>ids.has(r.personId)&&(u.role!=='professor'||u.groups.includes(r.groupId))),reviews:isDirector(u)?all.reviews||[]:[],rosterChecks:(all.rosterChecks||[]).filter((r:any)=>u.role!=='professor'||u.groups.includes(r.classId)),monthlyPlans:(all.monthlyPlans||[]).filter((r:any)=>u.role!=='professor'||u.groups.includes(r.groupId)),noProject:(all.noProject||[]).filter((r:any)=>u.role!=='professor'||r.groupId==='all'||u.groups.includes(r.groupId)),attendanceNotes:(all.attendanceNotes||[]).filter((r:any)=>ids.has(r.personId)&&(u.role!=='professor'||u.groups.includes(r.groupId))),sponsorEvents:can(u,'view','sponsors')?all.sponsorEvents||[]:[],people:people.map((p:any)=>personView(u,p)),classes:all.classes.filter((c:any)=>u.role!=='professor'||u.groups.includes(c.id)),attendance:all.attendance.filter((a:any)=>ids.has(a.personId)&&(u.role!=='professor'||u.groups.includes(a.classId))),replacements:all.replacements.filter((r:any)=>ids.has(r.personId)),letters:can(u,'view','letters')?all.letters.filter((r:any)=>ids.has(r.personId)):[],gifts:can(u,'view','gifts')?(all.gifts||[]).filter((r:any)=>ids.has(r.personId)):[],health:can(u,'view','health')?all.health:[],sponsors:can(u,'view','sponsors')?all.sponsors:[],requests:can(u,'view','requests')?all.requests.filter((r:any)=>isDirector(u)||r.requestedBy===u.id):[],notifications:all.notifications.filter((r:any)=>isDirector(u)||r.profile===u.id),users:isDirector(u)?all.users:[],audit:isDirector(u)?all.audit:[]};
+ const ownPeople=all.people.filter((p:any)=>ownPerson(u,p));const ids=new Set(ownPeople.map((p:any)=>p.id));
+ const classDirectory=(all.classes||[]).map(({id,name,type,teacher,schedule}:any)=>({id,name,type,teacher,schedule}));
+ const result:any={points:(all.points||[]).filter((r:any)=>isDirector(u)||r.userId===u.id||r.username===(u.username||u.id)),enrollments:(all.enrollments||[]).filter((r:any)=>ids.has(r.personId)&&(u.role!=='professor'||u.groups.includes(r.groupId))),reviews:isDirector(u)?all.reviews||[]:[],rosterChecks:(all.rosterChecks||[]).filter((r:any)=>u.role!=='professor'||u.groups.includes(r.classId)),monthlyPlans:(all.monthlyPlans||[]).filter((r:any)=>u.role!=='professor'||u.groups.includes(r.groupId)),noProject:(all.noProject||[]).filter((r:any)=>u.role!=='professor'||r.groupId==='all'||u.groups.includes(r.groupId)),attendanceNotes:(all.attendanceNotes||[]).filter((r:any)=>ids.has(r.personId)&&(u.role!=='professor'||u.groups.includes(r.groupId))),sponsorEvents:can(u,'view','sponsors')?all.sponsorEvents||[]:[],people:all.people.map((p:any)=>personView(u,p)),classes:all.classes.filter((c:any)=>u.role!=='professor'||u.groups.includes(c.id)),classDirectory,attendance:all.attendance.filter((a:any)=>ids.has(a.personId)&&(u.role!=='professor'||u.groups.includes(a.classId))),replacements:all.replacements.filter((r:any)=>ids.has(r.personId)),letters:can(u,'view','letters')?all.letters.filter((r:any)=>ids.has(r.personId)):[],gifts:can(u,'view','gifts')?(all.gifts||[]):[],health:can(u,'view','health')?all.health:[],sponsors:can(u,'view','sponsors')?all.sponsors:[],requests:can(u,'view','requests')?all.requests.filter((r:any)=>isDirector(u)||r.requestedBy===u.id):[],notifications:all.notifications.filter((r:any)=>isDirector(u)||r.profile===u.id),users:isDirector(u)?all.users:[],audit:isDirector(u)?all.audit:[]};
  if(u.role==='professor')result.letters=result.letters.map((r:any)=>({id:r.id,personId:r.personId,program:r.program,type:r.type,status:r.status,due:r.due,body:r.body,letterCode:r.letterCode,version:r.version}));
  return result;
 }

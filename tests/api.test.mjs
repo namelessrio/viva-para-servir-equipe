@@ -17,7 +17,7 @@ async function call(body,profile='daniel',extra={}){const r=await handle(new Req
 let state;
 await test('unauthenticated access is rejected; setup is explicit and repeat-safe',async()=>{const r=await handle(new Request('https://test.invalid/api/vps2'));assert.equal(r.status,401);assert.equal((await call()).data.ready,false);assert.equal((await call({action:'setup'},'professor')).status,403);assert.equal((await call({action:'setup'})).status,200);state=(await call()).data;assert.equal(state.people.length,18);assert.equal((await call({action:'setup'})).status,409);assert.equal((await call()).data.people.length,18)});
 await test('correct schedule updates stable class IDs; repeated apply does not change records',async()=>{assert.equal(state.schedule.sha256,'7eed3414fdb34a6b604c0237dccd2c4e72aa58d3a47f5ed3d9e49fcf1d3240a4');const c=state.classes.find(c=>c.id==='C');assert.match(c.schedule,/Qua · 14h00/);assert.match(state.classes.find(c=>c.id==='ingles-qua').schedule,/Sex · 15h30/);assert.match(state.classes.find(c=>c.id==='jiu-sab1530').schedule,/Sáb · 15h00/);const before=JSON.stringify({people:state.people,attendance:state.attendance});const r=await call({action:'applySchedule'});assert.equal(r.data.updated,0);const after=(await call()).data;assert.equal(JSON.stringify({people:after.people,attendance:after.attendance}),before)});
-await test('teacher data and mutations are scoped at server boundary',async()=>{const t=(await call(undefined,'professor')).data;assert.equal(t.health.length,0);assert.equal(t.sponsors.length,0);assert.equal(t.users.length,0);assert(t.classes.every(c=>['F','ingles-ter'].includes(c.id)));assert(t.people.every(p=>p.classIds.some(c=>['F','ingles-ter'].includes(c))));assert(t.people.every(p=>'phone' in p&&!('address' in p)));const outside=state.people.find(p=>p.classIds.includes('lar'));assert.equal((await call({action:'attendance',classId:'lar',day:state.today,entries:[{personId:outside.id,status:'P'}]},'professor')).status,403);assert.equal((await call({action:'save',kind:'health',data:{}},'professor')).status,403);assert.equal((await call({action:'user',data:{id:'doje',role:'diretor'}},'professor')).status,403)});
+await test('teacher data and mutations are scoped at server boundary',async()=>{const t=(await call(undefined,'professor')).data;assert.equal(t.health.length,0);assert.equal(t.sponsors.length,0);assert.equal(t.users.length,0);assert(t.classes.every(c=>['F','ingles-ter'].includes(c.id)));assert.equal(t.people.length,state.people.length);assert(t.people.every(p=>'phone' in p&&!('address' in p)));const outside=state.people.find(p=>p.classIds.includes('lar'));assert.equal((await call({action:'attendance',classId:'lar',day:state.today,entries:[{personId:outside.id,status:'P'}]},'professor')).status,403);assert.equal((await call({action:'save',kind:'health',data:{}},'professor')).status,403);assert.equal((await call({action:'user',data:{id:'doje',role:'diretor'}},'professor')).status,403)});
 await test('role header cannot impersonate owner for another verified account',async()=>{const r=await call(undefined,'daniel',{'oai-authenticated-user-id':'unknown','oai-authenticated-user-email':'not-authorized@example.invalid'});assert.equal(r.status,403)});
 await test('Jonathas can export only attendance',async()=>{for(const kind of ['people','health','letters']){const r=await handle(new Request('https://test.invalid/api/vps2?action=export&kind='+kind+'&format=json',{headers:{'oai-authenticated-user-id':'test-owner','oai-authenticated-user-email':'owner@example.invalid','x-vps-profile':'jonathas'}}));assert.equal(r.status,403)}const r=await handle(new Request('https://test.invalid/api/vps2?action=export&kind=attendance&format=json',{headers:{'oai-authenticated-user-id':'test-owner','oai-authenticated-user-email':'owner@example.invalid','x-vps-profile':'jonathas'}}));assert.equal(r.status,200)});
 await test('optimistic locking preserves an earlier change and records the audit',async()=>{const p=state.people[0],r=await call({action:'save',kind:'people',data:{...p,notes:'Edited in test'}});assert.equal(r.status,200);assert.equal(r.data.record.version,2);const old=await call({action:'save',kind:'people',data:{...p,notes:'Stale overwrite'}});assert.equal(old.status,409);const next=(await call()).data;assert.equal(next.people.find(x=>x.id===p.id).notes,'Edited in test');assert(next.audit.some(x=>x.action==='salvar'&&x.record_id===p.id))});
@@ -126,9 +126,10 @@ await test('larVisit records slot 1 and slot 2 dates as presence P and enforces 
 });
 await test('teachers can edit contacts of own participants without losing restricted fields, and cannot edit outside students',async()=>{
  const dirBefore=(await call()).data;
- const own=(await call(undefined,'professor')).data.people[0];
+ const profData=(await call(undefined,'professor')).data;
+ const own=profData.people.find(p=>(p.classIds||[]).some(c=>profData.actor.groups.includes(c)));
  const dirOwn=dirBefore.people.find(p=>p.id===own.id);
- const outside=dirBefore.people.find(p=>!p.classIds.includes('F')&&!p.classIds.includes('ingles-ter'));
+ const outside=dirBefore.people.find(p=>!(p.classIds||[]).some(c=>profData.actor.groups.includes(c)));
  const ok=await call({action:'save',kind:'people',data:{...own,phone:'82998887766',guardian:'Responsável Atualizado'}},'professor');
  assert.equal(ok.status,200);
  assert.equal(ok.data.record.phone,'82998887766');
@@ -184,13 +185,13 @@ await test('Ana Marcelly changes reflect immediately in the app and Daniel can a
  dirNow=(await call()).data;
  assert.equal(dirNow.brRegistrations.rows.some(r=>r.id===createdBrId),false);
 });
-await test('gifts guardianSigned persists with metadata and teachers can only toggle signature for own students',async()=>{
+await test('gifts guardianSigned persists with metadata and all volunteers can view all gifts and toggle signature',async()=>{
  const dirBefore=(await call()).data;
  const profBefore=(await call(undefined,'professor')).data;
- const ownStudent=profBefore.people[0];
- const profIds=new Set(profBefore.people.map(p=>p.id));
- const outsideStudent=dirBefore.people.find(p=>!profIds.has(p.id));
+ const ownStudent=dirBefore.people.find(p=>(p.classIds||[]).some(c=>['F','ingles-ter'].includes(c)));
+ const outsideStudent=dirBefore.people.find(p=>!(p.classIds||[]).some(c=>['F','ingles-ter'].includes(c)));
  assert.ok(ownStudent&&outsideStudent);
+ assert.equal(profBefore.people.length,dirBefore.people.length);
  const gOwnRes=await call({action:'save',kind:'gifts',data:{personId:ownStudent.id,giftCode:'NATAL-SIG-OWN',description:'Presente de Natal',category:'natal',status:'pendente'}});
  assert.equal(gOwnRes.status,200);
  assert.equal(gOwnRes.data.record.guardianSigned,false);
@@ -205,9 +206,11 @@ await test('gifts guardianSigned persists with metadata and teachers can only to
  assert.equal(tSign.data.record.status,'pendente');
  assert.equal(tSign.data.record.description,'Presente de Natal');
 
- // Teacher cannot toggle outside student
- const tOut=await call({action:'save',kind:'gifts',data:{...gOutRes.data.record,guardianSigned:true}},'professor');
- assert.equal(tOut.status,403);
+ // Teacher can also toggle guardianSigned on outside student's gift (still cannot alter status/description)
+ const tOut=await call({action:'save',kind:'gifts',data:{...gOutRes.data.record,guardianSigned:true,status:'entregue'}},'professor');
+ assert.equal(tOut.status,200);
+ assert.equal(tOut.data.record.guardianSigned,true);
+ assert.equal(tOut.data.record.status,'pendente');
 
  // Director can clear signature
  const dClear=await call({action:'save',kind:'gifts',data:{...tSign.data.record,guardianSigned:false}});

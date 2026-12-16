@@ -146,7 +146,7 @@ async function write(u:Actor,kind:string,value:any,previous:any,action='salvar',
  else change=db().prepare('INSERT INTO vps2_entities(id,kind,data,version,archived,updated) VALUES(?,?,?,1,?,?)').bind(kind+':'+data.id,kind,JSON.stringify(data),archived?1:0,at);
  const r=await db().batch([change,auditStatement(u,action,kind,data.id,previous,data,true)]);if(!r[0].meta.changes)fail('Conflito de versão. Recarregue o registro.',409);return {...data,version:(previous?.version??0)+1};
 }
-async function accessible(u:Actor,kind:string,record:any){if(!record||record.archived)fail('Registro não encontrado.',404);if(!can(u,'view',kind))fail('Este perfil não tem acesso ao módulo.',403);if(kind==='people'&&!ownPerson(u,record))fail('Participante fora das suas turmas.',403);if(['attendance','letters'].includes(kind)){const p=await get('people',record.personId);if(!p||!ownPerson(u,p)||u.role==='professor'&&kind==='attendance'&&!u.groups.includes(record.classId))fail('Registro fora do seu acesso.',403)}}
+async function accessible(u:Actor,kind:string,record:any,forWrite=false){if(!record||record.archived)fail('Registro não encontrado.',404);if(!can(u,'view',kind))fail('Este perfil não tem acesso ao módulo.',403);if(kind==='people'&&forWrite&&!ownPerson(u,record))fail('Participante fora das suas turmas.',403);if(['attendance','letters'].includes(kind)){const p=await get('people',record.personId);if(!p||!ownPerson(u,p)||u.role==='professor'&&kind==='attendance'&&!u.groups.includes(record.classId))fail('Registro fora do seu acesso.',403)}}
 function required(v:any,name:string,max=500){const s=str(v,max);if(!s)fail('Informe '+name+'.');return s}
 async function validate(u:Actor,kind:string,value:any,previous:any){
  const b={...previous,...value,id:previous?.id||value.id||id()};if(!can(u,'save',kind))fail('Você não pode alterar este módulo.',403);
@@ -187,7 +187,7 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
   b.teacher=required(b.teacher,'o professor',100);b.teacherId=required(b.teacherId,'o perfil do professor',100);b.capacity=Number(b.capacity||0);if(!Number.isInteger(b.capacity)||b.capacity<0||b.capacity>500)fail('Capacidade deve ser de 0 a 500.');b.schedule=required(b.schedule,'o horário',1500);b.location=str(b.location,300);b.notes=str(b.notes,3000);for(const key of ['minAge','maxAge'])if(b[key]!==''&&b[key]!=null){b[key]=Number(b[key]);if(!Number.isInteger(b[key])||b[key]<0||b[key]>120)fail('Faixa etária inválida.')}if(b.minAge!=null&&b.maxAge!=null&&b.minAge!==''&&b.maxAge!==''&&b.minAge>b.maxAge)fail('Confira a faixa etária.');if(b.sessions!=null){if(!Array.isArray(b.sessions)||b.sessions.length>14)fail('Use até 14 encontros semanais.');b.sessions=b.sessions.map((entry:any)=>{if(!Number.isInteger(entry.day)||entry.day<0||entry.day>6||entry.time&&!/^([01]\d|2[0-3]):[0-5]\d$/.test(entry.time))fail('Dia ou horário do encontro inválido.');return {...entry,day:entry.day,time:str(entry.time,5),activity:str(entry.activity,200),teacher:str(b.teacher||entry.teacher,100),classIds:[b.id]}})}
  }
  if(['letters','gifts','health','attendance'].includes(kind)){
-  const p=await get('people',required(b.personId,'o participante',100));if(!p||p.archived)fail('Participante não encontrado.');if(!ownPerson(u,p))fail('Participante fora das suas turmas.',403);
+  const p=await get('people',required(b.personId,'o participante',100));if(!p||p.archived)fail('Participante não encontrado.');if(kind!=='gifts'&&!ownPerson(u,p))fail('Participante fora das suas turmas.',403);
   if(kind==='attendance'){if(cancelledDay(b.day,b.classId,await rows('noProject')))fail('Não houve atividade nesta data. Corrija o calendário antes de lançar frequência.');if(!validDay(b.day)||b.day>today())fail('Use uma data válida até hoje.');if(!['P','F','JF'].includes(b.status))fail('Marcação inválida.');const g=await get('classes',b.classId);if(!g||!p.classIds?.includes(g.id)||u.role==='professor'&&!u.groups.includes(g.id))fail('Turma ou vínculo não autorizado.',403);b.slot=Number(b.slot||1);if(![1,2].includes(b.slot)||g.type!=='lar'&&b.slot!==1)fail('Atendimento inválido.');b.reason=str(b.reason,1000);if(b.status==='JF'&&b.reason.length<3)fail('Informe a justificativa da falta.');if(!previous)b.originalStatus=b.status;else b.originalStatus=previous.originalStatus||previous.status;b.actor=u.id;delete b.autoCompensated;delete b.autoSourceId}
   if(kind==='gifts'){
    b.giftCode=required(b.giftCode,'o código do presente',80);
@@ -215,13 +215,15 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
     b.deliveredAt='';
     b.deliveredBy='';
    }
+   const actorKey=String(u.username||u.id||'').toLowerCase();
+   const isFullGiftManager=isDirector(u)||['doje','doge','valeria','bia'].includes(actorKey);
    if(isAnaActor(u)||isRamonActor(u)){
     if(!previous)fail('A criação de presentes cabe à equipe de gestão.',403);
     const allowedStatus=isDeliveredNow?'entregue':'pendente';
     b.status=allowedStatus;
     b.giftCode=previous.giftCode;b.personId=previous.personId;b.description=previous.description;b.pending=previous.pending;b.due=previous.due;b.day=previous.day;b.category=previous.category;b.skipSignatureNotice=previous.skipSignatureNotice;b.legacyFields=previous.legacyFields;
-   }else if(u.role==='professor'){
-    if(!previous)fail('A criação de presentes cabe à equipe.',403);
+   }else if(!isFullGiftManager){
+    if(!previous)fail('A criação de presentes cabe à equipe de gestão.',403);
     b.giftCode=previous.giftCode;b.personId=previous.personId;b.description=previous.description;b.pending=previous.pending;b.status=previous.status;b.deliveredAt=previous.deliveredAt||'';b.deliveredBy=previous.deliveredBy||'';b.due=previous.due;b.day=previous.day;b.category=previous.category;b.skipSignatureNotice=previous.skipSignatureNotice;b.legacyFields=previous.legacyFields;
    }
   }
@@ -584,7 +586,7 @@ export async function handle(req:Request){try{
   return json({ok:true,record:{...nextClass,version:(cls.version||0)+1},syncedUsers});
  }
  if(b.action==='save'){
-  const kind=str(b.kind,30);if(!['people','classes','letters','gifts','health','sponsors'].includes(kind))fail('Recurso inválido.');const old=b.data?.id?await get(kind,b.data.id):null;if(old?.archived)fail('Registro arquivado. Restaure antes de editar.',409);if(old)await accessible(u,kind,old);const value=await validate(u,kind,b.data||{},old);const saved=await write(u,kind,value,old);
+  const kind=str(b.kind,30);if(!['people','classes','letters','gifts','health','sponsors'].includes(kind))fail('Recurso inválido.');const old=b.data?.id?await get(kind,b.data.id):null;if(old?.archived)fail('Registro arquivado. Restaure antes de editar.',409);if(old)await accessible(u,kind,old,true);const value=await validate(u,kind,b.data||{},old);const saved=await write(u,kind,value,old);
   if(kind==='gifts'&&Boolean(saved.guardianSigned)!==Boolean(old?.guardianSigned)){
    await syncGiftSignatureWeeklyAttendance(u,saved,Boolean(saved.guardianSigned));
   }
@@ -699,7 +701,7 @@ export async function handle(req:Request){try{
   return json({ok:true,results});
  }
  if(b.action==='requestDelete'){
-  const kind=str(b.kind,30);if(!['people','classes','letters','gifts','health','sponsors'].includes(kind)||!can(u,'request',kind))fail('Solicitação não autorizada.',403);const r=await get(kind,b.id);await accessible(u,kind,r);if(isDirector(u)){if(kind==='classes'&&(await rows('people')).some(p=>p.classIds?.includes(r.id)))fail('Transfira os vínculos antes de arquivar a turma.');await write(u,kind,{...r,archiveReason:required(b.reason,'a justificativa',2000),archivedAt:stamp(),archivedBy:u.id},r,'arquivar pela direção',true);return json({ok:true,applied:true})}const pending=(await rows('requests')).some(x=>x.kind===kind&&x.recordId===r.id&&x.status==='pendente');if(pending)fail('Já existe solicitação pendente para este registro.');
+  const kind=str(b.kind,30);if(!['people','classes','letters','gifts','health','sponsors'].includes(kind)||!can(u,'request',kind))fail('Solicitação não autorizada.',403);const r=await get(kind,b.id);await accessible(u,kind,r,true);if(isDirector(u)){if(kind==='classes'&&(await rows('people')).some(p=>p.classIds?.includes(r.id)))fail('Transfira os vínculos antes de arquivar a turma.');await write(u,kind,{...r,archiveReason:required(b.reason,'a justificativa',2000),archivedAt:stamp(),archivedBy:u.id},r,'arquivar pela direção',true);return json({ok:true,applied:true})}const pending=(await rows('requests')).some(x=>x.kind===kind&&x.recordId===r.id&&x.status==='pendente');if(pending)fail('Já existe solicitação pendente para este registro.');
   const request=await write(u,'requests',{id:id(),kind,recordId:r.id,label:r.name||r.type||r.id,reason:required(b.reason,'a justificativa',2000),requestedBy:u.id,requestedName:u.name,requestedAt:stamp(),status:'pendente'},null,'solicitar exclusão');await write(u,'notifications',{id:id(),profile:'daniel',text:'Nova solicitação de exclusão: '+request.label,created:stamp(),read:false,requestId:request.id},null,'notificar direção');return json({ok:true});
  }
  if(b.action==='decide'){
@@ -1030,7 +1032,7 @@ export async function files(req:Request){try{
  if(kind==='people'){
   if(!can(u,'save','people'))fail('Você não pode alterar fotos de participantes.',403);
   const p=await get('people',recordId);
-  await accessible(u,'people',p);
+  await accessible(u,'people',p,true);
   const file=form.get('file');if(!(file instanceof File)||file.size<1||file.size>10*1024*1024)fail('Envie uma foto JPEG, PNG ou WebP com até 10 MB.');
   const upload=file as File;const bytes=new Uint8Array(await upload.arrayBuffer());
   let mime='',ext='jpg';

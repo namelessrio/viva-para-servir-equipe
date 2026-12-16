@@ -136,16 +136,18 @@ export default function GiftPanel({
   const isTeacher = state.actor?.role === 'professor';
   const actorKey = String(state.actor?.username || state.actor?.id || '').toLowerCase();
   const isAnaOrRamon = actorKey === 'ana' || actorKey === 'anna' || actorKey === 'ramon' || state.actor?.id === 'anna' || state.actor?.id === 'ramon';
-  const canMarkDelivered = canSave && !isTeacher;
-  const canFullEdit = canSave && !isTeacher && !isAnaOrRamon;
+  const isFullGiftManager = state.actor?.role === 'diretor' || ['doje', 'doge', 'valeria', 'bia'].includes(actorKey);
+  const canMarkDelivered = canSave && (isFullGiftManager || isAnaOrRamon);
+  const canFullEdit = canSave && isFullGiftManager;
 
   const peopleById = useMemo(
     () => new Map<string, Row>((state.people || []).map((p: Row) => [p.id, p])),
     [state.people]
   );
+  const allClassesList: Row[] = state.classDirectory || state.classes || [];
   const classesById = useMemo(
-    () => new Map<string, Row>((state.classes || []).map((c: Row) => [c.id, c])),
-    [state.classes]
+    () => new Map<string, Row>(allClassesList.map((c: Row) => [c.id, c])),
+    [allClassesList]
   );
 
   const person = (id: string): Row => peopleById.get(id) || { id, name: 'Cadastro arquivado', status: 'inativo' };
@@ -154,9 +156,7 @@ export default function GiftPanel({
     const personClasses = (p.classIds || []).map((cid: string) => classesById.get(cid)).filter(Boolean) as Row[];
     const regular = personClasses.find((c) => c.type === 'regular' || c.type === 'lar') || personClasses[0];
     const classLabel = personClasses.map((c) => c.name).join(', ') || 'Sem turma';
-    const teacherName = isTeacher
-      ? state.actor?.name || 'Equipe'
-      : regular?.teacher || state.actor?.name || 'Equipe';
+    const teacherName = regular?.teacher || state.actor?.name || 'Equipe';
     return {
       classLabel,
       teacherName,
@@ -185,8 +185,8 @@ export default function GiftPanel({
       if (c.type === 'regular_jiu') return 2;
       return 3;
     };
-    return [...(state.classes || [])].sort((a, b) => order(a) - order(b) || String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
-  }, [state.classes]);
+    return [...allClassesList].sort((a, b) => order(a) - order(b) || String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
+  }, [allClassesList]);
 
   const regularAHIds = useMemo(
     () =>
