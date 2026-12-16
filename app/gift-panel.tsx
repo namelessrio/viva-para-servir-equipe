@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { Check, CheckCircle2, Copy, FileSpreadsheet, Gift, MessageCircle, PenLine, Upload, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, FileSpreadsheet, Gift, MessageCircle, PackageCheck, PenLine, Search, Upload, X } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
 import { download, readSpreadsheet, xlsx } from './spreadsheets';
 import { readLettersOrGiftsPDF } from './pdf-import';
@@ -105,10 +105,13 @@ export default function GiftPanel({
 }) {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<'natal' | 'todos'>('natal');
+  const [viewMode, setViewMode] = useState<'assinaturas' | 'entrega'>('assinaturas');
   const [pendingFilter, setPendingFilter] = useState<'all' | 'pending' | 'clear'>('all');
   const [signedFilter, setSignedFilter] = useState<'all' | 'signed' | 'unsigned'>('all');
+  const [deliveryFilter, setDeliveryFilter] = useState<'all' | 'delivered' | 'pending'>('all');
   const [selectedClasses, setSelectedClasses] = useState<string[]>([]);
   const [signingId, setSigningId] = useState<string | null>(null);
+  const [deliveringId, setDeliveringId] = useState<string | null>(null);
   const [editing, setEditing] = useState<any>(null);
   const [msgModal, setMsgModal] = useState<{
     person: Row;
@@ -130,7 +133,10 @@ export default function GiftPanel({
   const canImport = !!state.permissions?.gifts?.import;
   const canSave = !!state.permissions?.gifts?.save;
   const isTeacher = state.actor?.role === 'professor';
-  const canFullEdit = canSave && !isTeacher;
+  const actorKey = String(state.actor?.username || state.actor?.id || '').toLowerCase();
+  const isAnaOrRamon = actorKey === 'ana' || actorKey === 'anna' || actorKey === 'ramon' || state.actor?.id === 'anna' || state.actor?.id === 'ramon';
+  const canMarkDelivered = canSave && !isTeacher;
+  const canFullEdit = canSave && !isTeacher && !isAnaOrRamon;
 
   const peopleById = useMemo(
     () => new Map<string, Row>((state.people || []).map((p: Row) => [p.id, p])),
@@ -219,12 +225,21 @@ export default function GiftPanel({
   const signedInScope = useMemo(() => baseScoped.filter((g: Row) => Boolean(g.guardianSigned)).length, [baseScoped]);
   const unsignedInScope = baseScoped.length - signedInScope;
   const signedPercent = baseScoped.length > 0 ? Math.round((signedInScope / baseScoped.length) * 100) : 0;
+  const deliveredInScope = useMemo(
+    () => baseScoped.filter((g: Row) => String(g.status || '').trim().toLowerCase() === 'entregue').length,
+    [baseScoped]
+  );
+  const undeliveredInScope = baseScoped.length - deliveredInScope;
+  const deliveredPercent = baseScoped.length > 0 ? Math.round((deliveredInScope / baseScoped.length) * 100) : 0;
 
   const filtered = useMemo(() => {
     const list = baseScoped.filter((g: Row) => {
       const signed = Boolean(g.guardianSigned);
+      const delivered = String(g.status || '').trim().toLowerCase() === 'entregue';
       if (signedFilter === 'signed' && !signed) return false;
       if (signedFilter === 'unsigned' && signed) return false;
+      if (deliveryFilter === 'delivered' && !delivered) return false;
+      if (deliveryFilter === 'pending' && delivered) return false;
       return true;
     });
     return [...list].sort((a: Row, b: Row) => {
@@ -234,7 +249,7 @@ export default function GiftPanel({
       const cb = resolveTeacherForPerson(pb).regularClassName || 'ZZZ';
       return ca.localeCompare(cb, 'pt-BR') || String(pa.name || '').localeCompare(String(pb.name || ''), 'pt-BR');
     });
-  }, [baseScoped, signedFilter]);
+  }, [baseScoped, signedFilter, deliveryFilter]);
 
   async function updateGuardianSignature(g: Row, nextSigned: boolean) {
     if (!canSave || Boolean(g.guardianSigned) === nextSigned) return;
@@ -253,6 +268,27 @@ export default function GiftPanel({
       );
     } finally {
       setSigningId(null);
+    }
+  }
+
+  async function updateGiftDelivery(g: Row, nextDelivered: boolean) {
+    const curDelivered = String(g.status || '').trim().toLowerCase() === 'entregue';
+    if (!canMarkDelivered || curDelivered === nextDelivered) return;
+    setDeliveringId(g.id);
+    try {
+      await act(
+        {
+          action: 'save',
+          kind: 'gifts',
+          data: {
+            ...g,
+            status: nextDelivered ? 'entregue' : 'pendente',
+          },
+        },
+        nextDelivered ? 'Presente marcado como entregue!' : 'Entrega marcada como pendente.'
+      );
+    } finally {
+      setDeliveringId(null);
     }
   }
 
@@ -281,15 +317,19 @@ export default function GiftPanel({
         pend.gifts > 0 ? 'Presente' : '',
       ].filter(Boolean);
       const signed = Boolean(g.guardianSigned);
+      const delivered = String(g.status || '').trim().toLowerCase() === 'entregue';
       return {
         'Código': [p.codeBr, p.codeVps].filter(Boolean).join(' / ') || p.id,
         'Participante': p.name || '',
         'Assinatura do responsável': signed ? 'Assinado' : 'Sem assinatura',
         'Assinado em': signed ? formatSignedDate(g.guardianSignedAt) : '',
+        'Assinado por': signed ? g.guardianSignedBy || '' : '',
+        'Entrega do presente': delivered ? 'Entregue' : 'Pendente',
+        'Entregue em': delivered ? formatSignedDate(g.deliveredAt) : '',
+        'Entregue por': delivered ? g.deliveredBy || '' : '',
         'Turma': classLabel,
         'Professora': teacherName,
         'Pendências': pend.hasPending ? (pendTags.length ? `Com pendência (${pendTags.join(', ')})` : 'Com pendência ativa') : 'Sem pendências',
-        'Situação do presente': g.status || '',
         'Presente': g.description || g.giftCode || '',
         'Código do presente': g.giftCode || '',
         'Responsável': p.guardian || p.mother || p.father || '',
@@ -299,17 +339,22 @@ export default function GiftPanel({
     const expSigned = filtered.filter((g: Row) => Boolean(g.guardianSigned)).length;
     const expUnsigned = filtered.length - expSigned;
     const expPct = Math.round((expSigned / filtered.length) * 100);
+    const expDelivered = filtered.filter((g: Row) => String(g.status || '').trim().toLowerCase() === 'entregue').length;
+    const expDelPct = Math.round((expDelivered / filtered.length) * 100);
     rowsOut.push({
       'Código': 'Resumo',
       'Participante': `${filtered.length} participante(s) no filtro`,
       'Assinatura do responsável': `${expSigned} assinado(s) (${expPct}%) · ${expUnsigned} pendente(s)`,
       'Assinado em': '',
+      'Assinado por': '',
+      'Entrega do presente': `${expDelivered} entregue(s) (${expDelPct}%) · ${filtered.length - expDelivered} falta(m)`,
+      'Entregue em': '',
+      'Entregue por': '',
       'Turma': selectedClasses.length
         ? selectedClasses.map((cid) => classesById.get(cid)?.name || cid).join(', ')
         : 'Todas as turmas',
       'Professora': '',
       'Pendências': '',
-      'Situação do presente': '',
       'Presente': '',
       'Código do presente': '',
       'Responsável': '',
@@ -471,39 +516,64 @@ export default function GiftPanel({
         </div>
       </div>
 
-      <div className="tabs" style={{ marginBottom: 12 }}>
-        <button className={effectiveScope === 'natal' ? 'active' : ''} onClick={() => setScope('natal')}>
-          Presente de Natal ({christmasCount})
-        </button>
-        <button className={effectiveScope === 'todos' ? 'active' : ''} onClick={() => setScope('todos')}>
-          Todos os presentes ({activeGifts.length})
-        </button>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div className="tabs" style={{ marginBottom: 0 }}>
+          <button className={effectiveScope === 'natal' ? 'active' : ''} onClick={() => setScope('natal')}>
+            Presente de Natal ({christmasCount})
+          </button>
+          <button className={effectiveScope === 'todos' ? 'active' : ''} onClick={() => setScope('todos')}>
+            Todos os presentes ({activeGifts.length})
+          </button>
+        </div>
+        {canMarkDelivered && (
+          <div className="tabs" style={{ marginBottom: 0 }}>
+            <button
+              type="button"
+              className={viewMode === 'assinaturas' ? 'active' : ''}
+              onClick={() => setViewMode('assinaturas')}
+            >
+              <PenLine size={14} style={{ marginRight: 5, verticalAlign: -2 }} />
+              Presentes e Assinaturas ({signedInScope}/{baseScoped.length})
+            </button>
+            <button
+              type="button"
+              className={viewMode === 'entrega' ? 'active' : ''}
+              onClick={() => setViewMode('entrega')}
+            >
+              <PackageCheck size={14} style={{ marginRight: 5, verticalAlign: -2 }} />
+              Entrega de Presentes ({deliveredInScope}/{baseScoped.length})
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Resumo de assinaturas do responsável (atualizado conforme as turmas e filtros escolhidos) */}
+      {/* Resumo unificado: Assinaturas + Entregas em tempo real */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))',
           gap: 10,
           marginBottom: 14,
         }}
       >
         <button
           type="button"
-          onClick={() => setSignedFilter('all')}
+          onClick={() => {
+            setSignedFilter('all');
+            setDeliveryFilter('all');
+          }}
           style={{
             textAlign: 'left',
             padding: '10px 14px',
             borderRadius: 12,
-            border: signedFilter === 'all' ? '2px solid var(--brand, #6743a2)' : '1px solid var(--line, #e5e7eb)',
+            border: signedFilter === 'all' && deliveryFilter === 'all' ? '2px solid var(--brand, #6743a2)' : '1px solid var(--line, #e5e7eb)',
             background: 'var(--surface-2, rgba(103,67,162,0.05))',
             cursor: 'pointer',
           }}
         >
           <small style={{ display: 'block', opacity: 0.75, fontWeight: 600 }}>TOTAL NO FILTRO</small>
           <strong style={{ fontSize: 20, display: 'block' }}>{baseScoped.length}</strong>
-          <small>{selectedClasses.length ? `${selectedClasses.length} turma(s) selecionada(s)` : 'Todas as turmas'}</small>
+          <small>{selectedClasses.length ? `${selectedClasses.length} turma(s)` : 'Todas as turmas'}</small>
         </button>
         <button
           type="button"
@@ -523,39 +593,67 @@ export default function GiftPanel({
           <strong style={{ fontSize: 20, display: 'block', color: '#15803d' }}>
             {signedInScope} <span style={{ fontSize: 13, fontWeight: 600 }}>({signedPercent}%)</span>
           </strong>
-          <small>Clique para ver só assinados</small>
+          <small>{unsignedInScope} sem assinatura</small>
         </button>
         <button
           type="button"
-          onClick={() => setSignedFilter(signedFilter === 'unsigned' ? 'all' : 'unsigned')}
+          onClick={() => setDeliveryFilter(deliveryFilter === 'delivered' ? 'all' : 'delivered')}
           style={{
             textAlign: 'left',
             padding: '10px 14px',
             borderRadius: 12,
-            border: signedFilter === 'unsigned' ? '2px solid #c2410c' : '1px solid rgba(194,65,12,0.35)',
+            border: deliveryFilter === 'delivered' ? '2px solid #1d4ed8' : '1px solid rgba(29,78,216,0.35)',
+            background: 'rgba(29,78,216,0.08)',
+            cursor: 'pointer',
+          }}
+        >
+          <small style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#1d4ed8', fontWeight: 700 }}>
+            <PackageCheck size={14} /> ENTREGUES
+          </small>
+          <strong style={{ fontSize: 20, display: 'block', color: '#1d4ed8' }}>
+            {deliveredInScope} <span style={{ fontSize: 13, fontWeight: 600 }}>({deliveredPercent}%)</span>
+          </strong>
+          <small>Clique para ver entregues</small>
+        </button>
+        <button
+          type="button"
+          onClick={() => setDeliveryFilter(deliveryFilter === 'pending' ? 'all' : 'pending')}
+          style={{
+            textAlign: 'left',
+            padding: '10px 14px',
+            borderRadius: 12,
+            border: deliveryFilter === 'pending' ? '2px solid #c2410c' : '1px solid rgba(194,65,12,0.35)',
             background: 'rgba(194,65,12,0.08)',
             cursor: 'pointer',
           }}
         >
           <small style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#c2410c', fontWeight: 700 }}>
-            <PenLine size={14} /> SEM ASSINATURA
+            <Gift size={14} /> FALTA ENTREGAR
           </small>
-          <strong style={{ fontSize: 20, display: 'block', color: '#c2410c' }}>{unsignedInScope}</strong>
-          <small>Clique para ver quem falta assinar</small>
+          <strong style={{ fontSize: 20, display: 'block', color: '#c2410c' }}>{undeliveredInScope}</strong>
+          <small>Clique para ver pendentes</small>
         </button>
       </div>
 
       <div className="filters">
-        <input
-          aria-label="Buscar presente"
-          placeholder="Buscar por participante, código ou presente"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
+        <label className="search" style={{ flex: 1, minWidth: 220 }}>
+          <Search size={17} />
+          <input
+            aria-label="Buscar presente"
+            placeholder="Buscar por nome da criança, código BR, código VPS ou presente"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </label>
         <select aria-label="Filtrar por assinatura do responsável" value={signedFilter} onChange={(e) => setSignedFilter(e.target.value as any)}>
           <option value="all">Assinatura: Todas ({baseScoped.length})</option>
           <option value="signed">Assinados ({signedInScope})</option>
           <option value="unsigned">Sem assinatura ({unsignedInScope})</option>
+        </select>
+        <select aria-label="Filtrar por entrega do presente" value={deliveryFilter} onChange={(e) => setDeliveryFilter(e.target.value as any)}>
+          <option value="all">Entrega: Todas ({baseScoped.length})</option>
+          <option value="delivered">Entregues ({deliveredInScope})</option>
+          <option value="pending">Falta entregar ({undeliveredInScope})</option>
         </select>
         <select aria-label="Filtrar por pendências" value={pendingFilter} onChange={(e) => setPendingFilter(e.target.value as any)}>
           <option value="all">Todas as pendências</option>
@@ -648,13 +746,115 @@ export default function GiftPanel({
         </div>
       )}
 
+      {viewMode === 'entrega' && canMarkDelivered ? (
+        <div>
+          <p className="notice" style={{ marginBottom: 12 }}>
+            <PackageCheck size={17} /> Pesquise pelo <strong>nome da criança</strong>, <strong>código BR</strong> ou <strong>código VPS</strong>, confira o código no presente e toque em <strong>Marcar como entregue</strong>. Tudo reflete na hora para toda a equipe.
+          </p>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 12 }}>
+            {filtered.map((g: Row) => {
+              const p = person(g.personId);
+              const { classLabel, teacherName } = resolveTeacherForPerson(p);
+              const signed = Boolean(g.guardianSigned);
+              const delivered = String(g.status || '').trim().toLowerCase() === 'entregue';
+              const isDelivering = deliveringId === g.id;
+              const isSigning = signingId === g.id;
+              const pend = state.participantPendingSummary?.[p.id] || { hasPending: false };
+              const participantCode = [p.codeBr, p.codeVps].filter(Boolean).join(' · ') || 'Sem código';
+              return (
+                <article
+                  key={g.id}
+                  style={{
+                    padding: 14,
+                    borderRadius: 14,
+                    border: delivered ? '2px solid #1d4ed8' : '1px solid var(--line, #e5e7eb)',
+                    background: delivered ? 'rgba(29,78,216,0.06)' : 'var(--surface, #fff)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 10,
+                  }}
+                >
+                  <div className="person-cell" style={{ alignItems: 'center' }}>
+                    <ParticipantAvatar person={p} profile={profile} />
+                    <div style={{ minWidth: 0 }}>
+                      <strong style={{ display: 'block', fontSize: 15 }}>{p.name}</strong>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 3 }}>
+                        <span className="badge purple" style={{ fontSize: 12, fontWeight: 700 }}>{participantCode}</span>
+                        <span className="badge gray" style={{ fontSize: 11.5 }}>{classLabel}</span>
+                      </div>
+                      <small style={{ display: 'block', marginTop: 2 }}>
+                        Prof.: {teacherName} · Presente: <strong>{g.giftCode || g.description}</strong>
+                      </small>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                    <span className={'badge ' + (signed ? 'green' : 'amber')}>
+                      {signed ? 'Assinado ✓' : 'Sem assinatura'}
+                    </span>
+                    {pend.hasPending ? (
+                      <span className="badge amber">Com pendência</span>
+                    ) : (
+                      <span className="badge green">Sem pendências</span>
+                    )}
+                    {!signed && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        style={{ fontSize: 12, padding: '2px 4px' }}
+                        disabled={busy || isSigning}
+                        onClick={() => updateGuardianSignature(g, true)}
+                      >
+                        Marcar assinado
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 'auto' }}>
+                    <button
+                      type="button"
+                      className={'button ' + (delivered ? '' : 'primary')}
+                      disabled={busy || isDelivering}
+                      onClick={() => updateGiftDelivery(g, !delivered)}
+                      style={{
+                        flex: 1,
+                        justifyContent: 'center',
+                        padding: '10px 14px',
+                        fontWeight: 700,
+                        ...(delivered
+                          ? { background: '#dbeafe', color: '#1d4ed8', borderColor: '#1d4ed8' }
+                          : {}),
+                      }}
+                    >
+                      {delivered ? (
+                        <>
+                          <Check size={16} /> Entregue ✓ (desfazer)
+                        </>
+                      ) : (
+                        <>
+                          <PackageCheck size={16} /> Marcar como entregue
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  {delivered && (g.deliveredAt || g.deliveredBy) && (
+                    <small style={{ color: '#1d4ed8', fontSize: 11.5 }}>
+                      Entregue{g.deliveredAt ? ` em ${formatSignedDate(g.deliveredAt)}` : ''}
+                      {g.deliveredBy ? ` por ${firstName(g.deliveredBy)}` : ''}
+                    </small>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+          {!filtered.length && <p className="empty">Nenhum presente encontrado neste filtro.</p>}
+        </div>
+      ) : (
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Participante / Turma</th>
               <th>Assinatura do responsável</th>
-              <th>Presente</th>
+              <th>Presente e Entrega</th>
               <th>Pendências do participante</th>
               <th>WhatsApp do responsável</th>
             </tr>
@@ -677,6 +877,7 @@ export default function GiftPanel({
                 pend.profileUpdate > 0 ? 'Perfil' : '',
                 pend.gifts > 0 ? 'Presente' : '',
               ].filter(Boolean);
+              const delivered = String(g.status || '').trim().toLowerCase() === 'entregue';
 
               return (
                 <tr key={g.id}>
@@ -736,13 +937,42 @@ export default function GiftPanel({
                     })()}
                   </td>
                   <td>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
                       <strong>{g.description || g.giftCode}</strong>
                       <small>{g.giftCode}</small>
-                      <div>
-                        {isChristmasGift(g) && <span className="badge purple">Natal</span>}{' '}
-                        <span className={'badge ' + (g.status === 'entregue' ? 'green' : 'amber')}>{g.status}</span>
-                      </div>
+                      {canMarkDelivered ? (
+                        <select
+                          aria-label={`Entrega do presente de ${p.name}`}
+                          value={delivered ? 'entregue' : 'pendente'}
+                          disabled={busy || deliveringId === g.id}
+                          onChange={(e) => updateGiftDelivery(g, e.target.value === 'entregue')}
+                          style={{
+                            padding: '5px 26px 5px 10px',
+                            borderRadius: 999,
+                            fontWeight: 700,
+                            fontSize: 12,
+                            cursor: 'pointer',
+                            border: delivered ? '1.5px solid #1d4ed8' : '1.5px solid #d97706',
+                            backgroundColor: delivered ? '#dbeafe' : '#fef3c7',
+                            color: delivered ? '#1e40af' : '#92400e',
+                            minWidth: 132,
+                          }}
+                        >
+                          <option value="pendente">Pendente</option>
+                          <option value="entregue">Entregue ✓</option>
+                        </select>
+                      ) : (
+                        <div>
+                          {isChristmasGift(g) && <span className="badge purple">Natal</span>}{' '}
+                          <span className={'badge ' + (delivered ? 'blue' : 'amber')}>{delivered ? 'Entregue' : g.status}</span>
+                        </div>
+                      )}
+                      {delivered && (g.deliveredAt || g.deliveredBy) && (
+                        <small style={{ color: '#1d4ed8', fontSize: 11.5 }}>
+                          Em {formatSignedDate(g.deliveredAt)}
+                          {g.deliveredBy ? ` · ${firstName(g.deliveredBy)}` : ''}
+                        </small>
+                      )}
                       {g.due && <small>Prazo: {g.due.split('-').reverse().join('/')}</small>}
                     </div>
                   </td>
@@ -794,6 +1024,7 @@ export default function GiftPanel({
           </p>
         )}
       </div>
+      )}
 
       {/* Modal: Prévia / edição / cópia da mensagem de WhatsApp */}
       {msgModal && (

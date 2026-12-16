@@ -214,5 +214,16 @@ await test('gifts guardianSigned persists with metadata and teachers can only to
  assert.equal(dClear.status,200);
  assert.equal(dClear.data.record.guardianSigned,false);
  assert.equal(dClear.data.record.guardianSignedAt,'');
+
+ // Ana and Ramon can mark BOTH guardianSigned and status='entregue', but cannot alter description/giftCode
+ fixture('users',{id:'ramon',username:'ramon',name:'José Ramon',role:'estagiario',groups:[],email:'ramon@example.invalid',active:true});
+ const ramonId={'oai-authenticated-user-id':'ramon-test','oai-authenticated-user-email':'ramon@example.invalid'};
+ const rDeliver=await call({action:'save',kind:'gifts',data:{...dClear.data.record,guardianSigned:true,status:'entregue',description:'BlockedEdit'}},'daniel',ramonId);
+ assert.equal(rDeliver.status,200);
+ assert.equal(rDeliver.data.record.guardianSigned,true);
+ assert.equal(rDeliver.data.record.status,'entregue');
+ assert.ok(rDeliver.data.record.deliveredAt);
+ assert.equal(rDeliver.data.record.deliveredBy,'José Ramon');
+ assert.equal(rDeliver.data.record.description,'Presente de Natal');
 });
 after(()=>sql.close());

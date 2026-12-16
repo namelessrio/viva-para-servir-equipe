@@ -21,6 +21,7 @@ export const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Pa
 const str=(v:any,max=500)=>String(v??'').trim().slice(0,max);
 const id=()=>crypto.randomUUID();
 const isAnaActor=(u:Actor)=>u.id==='anna'||String(u.username||'').toLowerCase()==='ana';
+const isRamonActor=(u:Actor)=>u.id==='ramon'||String(u.username||'').toLowerCase()==='ramon';
 const stripEntityMeta=(rec:any)=>{if(!rec||typeof rec!=='object')return null;const copy={...rec};delete copy.version;delete copy.archived;delete copy.derived;return copy};
 const DIFF_LABELS:Record<string,string>={name:'Nome',codeBr:'Código BR',codeVps:'Código VPS',birth:'Nascimento',sex:'Sexo',status:'Situação',phone:'Telefone',mother:'Mãe',motherPhone:'Tel. mãe',father:'Pai',fatherPhone:'Tel. pai',guardian:'Responsável',guardianName:'Responsável',guardianPhone:'Tel. responsável',guardianCpf:'CPF responsável',street:'Endereço',address:'Endereço',weight:'Peso',height:'Altura',schoolName:'Escola',grade:'Série',schoolShift:'Turno',education:'Escolaridade',kimono:'Kimono',body:'Texto',type:'Tipo',due:'Prazo',letterCode:'Código da carta',notes:'Observações',ppiAnswers:'Respostas PPI',household:'Moradores',governmentBenefitAmount:'Benefício',householdNetIncome:'Renda'};
 function summarizePostChange(kind:string,before:any,after:any):string{
@@ -189,9 +190,23 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
     b.guardianSignedAt='';
     b.guardianSignedBy='';
    }
-   if(u.role==='professor'){
+   const isDeliveredNow=String(b.status||'').trim().toLowerCase()==='entregue';
+   if(isDeliveredNow){
+    b.status='entregue';
+    b.deliveredAt=previous?.status==='entregue'&&previous?.deliveredAt?previous.deliveredAt:(str(b.deliveredAt,40)||stamp());
+    b.deliveredBy=previous?.status==='entregue'&&previous?.deliveredBy?previous.deliveredBy:(str(b.deliveredBy,100)||u.name);
+   }else{
+    b.deliveredAt='';
+    b.deliveredBy='';
+   }
+   if(isAnaActor(u)||isRamonActor(u)){
+    if(!previous)fail('A criação de presentes cabe à equipe de gestão.',403);
+    const allowedStatus=isDeliveredNow?'entregue':'pendente';
+    b.status=allowedStatus;
+    b.giftCode=previous.giftCode;b.personId=previous.personId;b.description=previous.description;b.pending=previous.pending;b.due=previous.due;b.day=previous.day;b.category=previous.category;b.skipSignatureNotice=previous.skipSignatureNotice;b.legacyFields=previous.legacyFields;
+   }else if(u.role==='professor'){
     if(!previous)fail('A criação de presentes cabe à equipe.',403);
-    b.giftCode=previous.giftCode;b.personId=previous.personId;b.description=previous.description;b.pending=previous.pending;b.status=previous.status;b.due=previous.due;b.day=previous.day;b.category=previous.category;b.skipSignatureNotice=previous.skipSignatureNotice;b.legacyFields=previous.legacyFields;
+    b.giftCode=previous.giftCode;b.personId=previous.personId;b.description=previous.description;b.pending=previous.pending;b.status=previous.status;b.deliveredAt=previous.deliveredAt||'';b.deliveredBy=previous.deliveredBy||'';b.due=previous.due;b.day=previous.day;b.category=previous.category;b.skipSignatureNotice=previous.skipSignatureNotice;b.legacyFields=previous.legacyFields;
    }
   }
   if(kind==='letters'){
@@ -208,7 +223,7 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
   }
   if(kind==='health'){if((b.day||previous?.recordKind!=='summary')&&(!validDay(b.day)||b.day>today()))fail('Data do atendimento inválida.');if(b.nextDay&&!validDay(b.nextDay))fail('Data de retorno inválida.');b.professional=previous?.recordKind==='summary'?str(b.professional,150):required(b.professional,'o profissional',150);b.type=required(b.type,'o tipo de atendimento',100);for(const k of ['needs','referral','notes'])b[k]=str(b[k],5000);if(!['pendente','atrasado','realizado','realizada','em acompanhamento','agendado','concluído'].includes(b.status))fail('Situação inválida.')}
  }
- if(kind==='sponsors'){b.name=required(b.name,'o nome',150);b.email=required(b.email,'o e-mail',254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email))fail('E-mail inválido.');if((await rows('sponsors')).some(s=>s.id!==b.id&&s.email===b.email))fail('E-mail de padrinho já cadastrado.');b.country=required(b.country,'o país',80);b.notes=str(b.notes,2000);b.personIds=Array.isArray(b.personIds)?[...new Set(b.personIds)]:[];const ps=await rows('people');if(b.personIds.some((personId:string)=>!ps.some(p=>p.id===personId&&p.programs?.includes('VPS'))))fail('Vincule somente participantes do programa próprio VPS.');if(!['ativo','pendente','inativo'].includes(b.status))fail('Situação inválida.')}
+ if(kind==='sponsors'){b.name=required(b.name,'o nome',150);b.email=required(b.email,'o e-mail',254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(b.email))fail('E-mail inválido.');if((await rows('sponsors')).some(s=>s.id!==b.id&&s.email===b.email))fail('E-mail de padrinho já cadastrado.');b.phone=str(b.phone,60);b.country=required(b.country,'o país',80);b.notes=str(b.notes,2000);b.personIds=Array.isArray(b.personIds)?[...new Set(b.personIds)]:[];const ps=await rows('people');if(b.personIds.some((personId:string)=>!ps.some(p=>p.id===personId&&p.programs?.includes('VPS'))))fail('Vincule somente participantes do programa próprio VPS.');if(!['ativo','pendente','inativo'].includes(b.status))fail('Situação inválida.')}
  return b;
 }
 // A workshop/Sunday presence changes an existing regular absence in that teaching week to P.
@@ -811,6 +826,24 @@ export async function handle(req:Request){try{
   };
   const updated=await write(u,'letters',nextLetter,letter,'enviar carta VPS por e-mail');
   return json({ok:true,sentTo:toEmail,provider:sendRes.provider,messageId:sendRes.messageId,savedFileId:savedFileId||undefined,record:updated});
+ }
+ if(b.action==='sendSponsorMessage'){
+  if(!can(u,'save','sponsors'))fail('Você não pode enviar mensagens para padrinhos.',403);
+  const sponsor=await get('sponsors',str(b.sponsorId,100));
+  if(!sponsor||sponsor.archived)fail('Padrinho não encontrado.',404);
+  const toEmail=str(b.toEmail||sponsor.email,254).toLowerCase();
+  if(!toEmail||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail))fail('Informe um e-mail válido para o padrinho.');
+  const subject=required(b.subject||'Convite Especial: Culto de Natal · Projeto Viva para Servir','o assunto',200);
+  const text=required(b.text,'a mensagem',12000);
+  const escHtml=(v:string)=>String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  const htmlBody=text.split(/\n{2,}/).map(p=>`<p style="margin:0 0 14px;line-height:1.65;color:#1f2430;font-size:15px;">${escHtml(p).replace(/\n/g,'<br/>')}</p>`).join('');
+  const html=`<!doctype html><html lang="pt-BR"><body style="margin:0;padding:24px;background:#f5f3fa;font-family:'Segoe UI',Arial,sans-serif;"><div style="max-width:600px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e7e1f4;"><div style="background:linear-gradient(135deg,#533481,#7b52b8);padding:24px 28px;color:#ffffff;"><div style="font-size:12px;letter-spacing:.08em;text-transform:uppercase;opacity:.85;">Projeto Viva para Servir</div><h1 style="margin:6px 0 0;font-size:21px;font-weight:700;">${escHtml(subject)}</h1></div><div style="padding:26px 28px;">${htmlBody}<div style="margin-top:22px;padding-top:16px;border-top:1px solid #ece7f6;display:flex;gap:12px;flex-wrap:wrap;"><a href="https://wa.me/5582987864817" style="display:inline-block;background:#15803d;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:999px;font-weight:600;font-size:14px;">Falar no WhatsApp · (82) 98786-4817</a><a href="https://vivaparaservir.com/" style="display:inline-block;background:#6743a2;color:#ffffff;text-decoration:none;padding:10px 16px;border-radius:999px;font-weight:600;font-size:14px;">Site Viva para Servir</a></div></div></div></body></html>`;
+  const sendRes=await sendExternalEmail({to:toEmail,subject,text,html});
+  if(!sendRes.ok){
+   return json({error:sendRes.error,configured:sendRes.configured},sendRes.configured?502:409);
+  }
+  await db().batch([auditStatement(u,'enviar convite/mensagem ao padrinho','sponsors',sponsor.id,null,{to:toEmail,subject})]);
+  return json({ok:true,provider:sendRes.provider,messageId:sendRes.messageId,savedToSent:sendRes.savedToSent,sentWarning:sendRes.sentWarning});
  }
  if(b.action==='deleteVpsLetters'){
   if(!can(u,'save','letters')||u.role==='professor')fail('Somente direção, gestão ou acompanhamento pode excluir cartas VPS.',403);

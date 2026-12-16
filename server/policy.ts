@@ -32,8 +32,8 @@ export function can(u:Actor,action:string,kind=''):boolean{
  if(u.role==='professor'&&kind==='requests')return ['view','request'].includes(action);
  if(u.role==='professor')return action==='view'&&['people','classes','attendance','letters','gifts','reports','profileUpdates','rosterChecks'].includes(kind)||action==='save'&&['people','attendance','letters','gifts','rosterChecks'].includes(kind)||action==='export'&&['attendance','gifts'].includes(kind);
  if(action==='users'||action==='audit'||action==='approve'||action==='setup'||action==='restore')return false;
- if(action==='export')return kind==='attendance'?(['gestao','acompanhamento','professor'].includes(u.role)||['doje','valeria','bia','jonathas'].includes(key)):(isAna&&['letters','gifts'].includes(kind))||(key!=='jonathas'&&['doje','valeria','martins','bia'].includes(key)&&can(u,'view',kind));
- if(kind==='gifts')return (['doje','valeria','bia'].includes(key)&&['view','save','import','export'].includes(action))||(isAna&&['view','save','export'].includes(action));
+ if(action==='export')return kind==='attendance'?(['gestao','acompanhamento','professor'].includes(u.role)||['doje','valeria','bia','jonathas'].includes(key)):((isAna&&['letters','gifts'].includes(kind))||(isRamon&&kind==='gifts'))||(key!=='jonathas'&&['doje','valeria','martins','bia'].includes(key)&&can(u,'view',kind));
+ if(kind==='gifts')return (['doje','valeria','bia'].includes(key)&&['view','save','import','export'].includes(action))||((isAna||isRamon)&&['view','save','export'].includes(action));
  if(kind==='health')return ['doje','valeria','jonathas'].includes(key)&&['view','save','import','request'].includes(action);
  if(kind==='sponsors')return ['doje','valeria','bia'].includes(key)&&['view','save','request'].includes(action);
  if(kind==='letters')return ['doje','valeria','jonathas','bia'].includes(key)||isAna&&['view','save','import','export'].includes(action)||u.role==='professor'&&['view','save'].includes(action);
