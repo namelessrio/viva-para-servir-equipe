@@ -172,7 +172,28 @@ async function validate(u:Actor,kind:string,value:any,previous:any){
  if(['letters','gifts','health','attendance'].includes(kind)){
   const p=await get('people',required(b.personId,'o participante',100));if(!p||p.archived)fail('Participante não encontrado.');if(!ownPerson(u,p))fail('Participante fora das suas turmas.',403);
   if(kind==='attendance'){if(cancelledDay(b.day,b.classId,await rows('noProject')))fail('Não houve atividade nesta data. Corrija o calendário antes de lançar frequência.');if(!validDay(b.day)||b.day>today())fail('Use uma data válida até hoje.');if(!['P','F','JF'].includes(b.status))fail('Marcação inválida.');const g=await get('classes',b.classId);if(!g||!p.classIds?.includes(g.id)||u.role==='professor'&&!u.groups.includes(g.id))fail('Turma ou vínculo não autorizado.',403);b.slot=Number(b.slot||1);if(![1,2].includes(b.slot)||g.type!=='lar'&&b.slot!==1)fail('Atendimento inválido.');b.reason=str(b.reason,1000);if(b.status==='JF'&&b.reason.length<3)fail('Informe a justificativa da falta.');if(!previous)b.originalStatus=b.status;else b.originalStatus=previous.originalStatus||previous.status;b.actor=u.id;delete b.autoCompensated;delete b.autoSourceId}
-  if(kind==='gifts'){b.giftCode=required(b.giftCode,'o código do presente',80);if((await rows('gifts',true)).some(x=>x.id!==b.id&&x.giftCode===b.giftCode))fail('Código de presente já cadastrado.');b.description=str(b.description,3000);b.pending=str(b.pending,3000);b.status=required(b.status,'a situação',100);if(b.due&&!validDay(b.due))fail('Prazo inválido.');if(b.day&&!validDay(b.day))fail('Data inválida.')}
+  if(kind==='gifts'){
+   b.giftCode=required(b.giftCode,'o código do presente',80);
+   if((await rows('gifts',true)).some(x=>x.id!==b.id&&x.giftCode===b.giftCode))fail('Código de presente já cadastrado.');
+   b.description=str(b.description,3000);
+   b.pending=str(b.pending,3000);
+   b.status=required(b.status,'a situação',100);
+   if(b.due&&!validDay(b.due))fail('Prazo inválido.');
+   if(b.day&&!validDay(b.day))fail('Data inválida.');
+   const nextSigned=Boolean(b.guardianSigned);
+   b.guardianSigned=nextSigned;
+   if(nextSigned){
+    b.guardianSignedAt=previous?.guardianSigned&&previous?.guardianSignedAt?previous.guardianSignedAt:(str(b.guardianSignedAt,40)||stamp());
+    b.guardianSignedBy=previous?.guardianSigned&&previous?.guardianSignedBy?previous.guardianSignedBy:(str(b.guardianSignedBy,100)||u.name);
+   }else{
+    b.guardianSignedAt='';
+    b.guardianSignedBy='';
+   }
+   if(u.role==='professor'){
+    if(!previous)fail('A criação de presentes cabe à equipe.',403);
+    b.giftCode=previous.giftCode;b.personId=previous.personId;b.description=previous.description;b.pending=previous.pending;b.status=previous.status;b.due=previous.due;b.day=previous.day;b.category=previous.category;b.skipSignatureNotice=previous.skipSignatureNotice;b.legacyFields=previous.legacyFields;
+   }
+  }
   if(kind==='letters'){
    const allLetters=await rows('letters');
    if(!['VPS','BR'].includes(b.program))fail('Selecione VPS ou BR para a carta.');if(!(p.programs?.includes(b.program)||(b.program==='BR'&&p.programs?.includes('Sobrevivência'))))fail('O participante não pertence ao programa da carta.');

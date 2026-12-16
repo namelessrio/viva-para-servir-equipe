@@ -27,11 +27,11 @@ function cellStyleIndex(header:string,value:any,rowIndex:number,isSummaryRow:boo
  const v=normExcelText(raw);
  if(raw==='P'||v==='presente')return 8;
  if(raw==='F'||v==='falta')return 6;
- const isStatusCol=/situac|status|avaliac|pendenc|presenc|etapa|resultado/.test(h);
+ const isStatusCol=/situac|status|avaliac|pendenc|presenc|etapa|resultado|assinat|preench/.test(h);
  const isModalityCol=/modalidade|programa/.test(h);
- if(isModalityCol&&(v==='br'||v==='vps'||v.includes('atendimento no lar')))return 9;
+ if(isModalityCol&&(v==='br'||v==='vps'||v.includes('atendimento no lar')||v.includes('atendimento no projeto')))return 9;
  if(isStatusCol){
-  if(v.includes('atrasad')||v==='inativo'||v.startsWith('falta'))return 6;
+  if(v.includes('atrasad')||v==='inativo'||v.startsWith('falta')||v.includes('sem assinatura'))return 6;
   if(v.includes('realizado')||v.includes('realizada')||v.includes('enviada')||v.includes('enviado')||v==='completo')return 4;
   if(v.includes('conferida'))return 7;
   if(v.includes('entrega a conferir')||v==='entregue'||v.includes('acompanhamento')||v.includes('pre-matricula')||v.includes('pre-cadastro')||v.includes('informado'))return 5;
@@ -39,7 +39,7 @@ function cellStyleIndex(header:string,value:any,rowIndex:number,isSummaryRow:boo
    return theme==='letters'?6:5;
   }
   if(v.includes('agendad'))return 7;
-  if(v==='ativo'||v.includes('concluid')||v.includes('sem pendencia'))return 8;
+  if(v==='ativo'||v==='assinado'||v==='assinada'||v.includes('concluid')||v.includes('sem pendencia'))return 8;
  }
  return base;
 }

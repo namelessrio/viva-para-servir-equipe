@@ -184,4 +184,35 @@ await test('Ana Marcelly changes reflect immediately in the app and Daniel can a
  dirNow=(await call()).data;
  assert.equal(dirNow.brRegistrations.rows.some(r=>r.id===createdBrId),false);
 });
+await test('gifts guardianSigned persists with metadata and teachers can only toggle signature for own students',async()=>{
+ const dirBefore=(await call()).data;
+ const profBefore=(await call(undefined,'professor')).data;
+ const ownStudent=profBefore.people[0];
+ const profIds=new Set(profBefore.people.map(p=>p.id));
+ const outsideStudent=dirBefore.people.find(p=>!profIds.has(p.id));
+ assert.ok(ownStudent&&outsideStudent);
+ const gOwnRes=await call({action:'save',kind:'gifts',data:{personId:ownStudent.id,giftCode:'NATAL-SIG-OWN',description:'Presente de Natal',category:'natal',status:'pendente'}});
+ assert.equal(gOwnRes.status,200);
+ assert.equal(gOwnRes.data.record.guardianSigned,false);
+ const gOutRes=await call({action:'save',kind:'gifts',data:{personId:outsideStudent.id,giftCode:'NATAL-SIG-OUT',description:'Presente de Natal',category:'natal',status:'pendente'}});
+ assert.equal(gOutRes.status,200);
+
+ // Teacher toggles guardianSigned on own student -> allowed, cannot alter status/description
+ const tSign=await call({action:'save',kind:'gifts',data:{...gOwnRes.data.record,guardianSigned:true,status:'entregue',description:'Hacked'}},'professor');
+ assert.equal(tSign.status,200);
+ assert.equal(tSign.data.record.guardianSigned,true);
+ assert.ok(tSign.data.record.guardianSignedAt);
+ assert.equal(tSign.data.record.status,'pendente');
+ assert.equal(tSign.data.record.description,'Presente de Natal');
+
+ // Teacher cannot toggle outside student
+ const tOut=await call({action:'save',kind:'gifts',data:{...gOutRes.data.record,guardianSigned:true}},'professor');
+ assert.equal(tOut.status,403);
+
+ // Director can clear signature
+ const dClear=await call({action:'save',kind:'gifts',data:{...tSign.data.record,guardianSigned:false}});
+ assert.equal(dClear.status,200);
+ assert.equal(dClear.data.record.guardianSigned,false);
+ assert.equal(dClear.data.record.guardianSignedAt,'');
+});
 after(()=>sql.close());

@@ -1,8 +1,8 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { Check, Copy, Gift, MessageCircle, Upload, X } from 'lucide-react';
+import { Check, CheckCircle2, Copy, FileSpreadsheet, Gift, MessageCircle, PenLine, Upload, X } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
-import { readSpreadsheet } from './spreadsheets';
+import { download, readSpreadsheet, xlsx } from './spreadsheets';
 import { readLettersOrGiftsPDF } from './pdf-import';
 import { formatAttendanceShiftsBlock, getNextAttendanceShifts } from '../server/attendance-shifts';
 
@@ -106,7 +106,9 @@ export default function GiftPanel({
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<'natal' | 'todos'>('natal');
   const [pendingFilter, setPendingFilter] = useState<'all' | 'pending' | 'clear'>('all');
-  const [classFilter, setClassFilter] = useState('');
+  const [signedFilter, setSignedFilter] = useState<'all' | 'signed' | 'unsigned'>('all');
+  const [selectedClasses, setSelectedClasses] = useState<string[]>([]);
+  const [signingId, setSigningId] = useState<string | null>(null);
   const [editing, setEditing] = useState<any>(null);
   const [msgModal, setMsgModal] = useState<{
     person: Row;
@@ -128,6 +130,7 @@ export default function GiftPanel({
   const canImport = !!state.permissions?.gifts?.import;
   const canSave = !!state.permissions?.gifts?.save;
   const isTeacher = state.actor?.role === 'professor';
+  const canFullEdit = canSave && !isTeacher;
 
   const peopleById = useMemo(
     () => new Map<string, Row>((state.people || []).map((p: Row) => [p.id, p])),
@@ -168,7 +171,35 @@ export default function GiftPanel({
 
   const effectiveScope = scope === 'natal' && christmasCount === 0 && activeGifts.length > 0 ? 'todos' : scope;
 
-  const filtered = useMemo(() => {
+  const sortedClasses = useMemo(() => {
+    const order = (c: Row) => {
+      if (c.type === 'regular') return 0;
+      if (c.type === 'lar') return 1;
+      if (c.type === 'regular_jiu') return 2;
+      return 3;
+    };
+    return [...(state.classes || [])].sort((a, b) => order(a) - order(b) || String(a.name || '').localeCompare(String(b.name || ''), 'pt-BR'));
+  }, [state.classes]);
+
+  const regularAHIds = useMemo(
+    () =>
+      sortedClasses
+        .filter((c: Row) => c.type === 'regular' && /^turma\s+[a-h]\b/i.test(String(c.name || '').trim()))
+        .map((c: Row) => c.id),
+    [sortedClasses]
+  );
+
+  const larClassIds = useMemo(
+    () => sortedClasses.filter((c: Row) => c.type === 'lar').map((c: Row) => c.id),
+    [sortedClasses]
+  );
+
+  function toggleClassFilter(classId: string) {
+    setSelectedClasses((prev) => (prev.includes(classId) ? prev.filter((id) => id !== classId) : [...prev, classId]));
+  }
+
+  // Scope + class + search + pending (before signature filter) so signature counters reflect selected classes
+  const baseScoped = useMemo(() => {
     const q = query.trim().toLowerCase();
     return activeGifts.filter((g: Row) => {
       if (effectiveScope === 'natal' && !isChristmasGift(g)) return false;
@@ -176,14 +207,121 @@ export default function GiftPanel({
       const pend = state.participantPendingSummary?.[p.id] || { hasPending: false, letters: 0, health: 0, profileUpdate: 0, gifts: 0 };
       if (pendingFilter === 'pending' && !pend.hasPending) return false;
       if (pendingFilter === 'clear' && pend.hasPending) return false;
-      if (classFilter && !(p.classIds || []).includes(classFilter)) return false;
+      if (selectedClasses.length > 0 && !(p.classIds || []).some((cid: string) => selectedClasses.includes(cid))) return false;
       if (q) {
         const hay = `${g.giftCode || ''} ${g.description || ''} ${p.name || ''} ${p.codeBr || ''} ${p.codeVps || ''} ${p.guardian || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [activeGifts, effectiveScope, query, pendingFilter, classFilter, state.participantPendingSummary]);
+  }, [activeGifts, effectiveScope, query, pendingFilter, selectedClasses, state.participantPendingSummary]);
+
+  const signedInScope = useMemo(() => baseScoped.filter((g: Row) => Boolean(g.guardianSigned)).length, [baseScoped]);
+  const unsignedInScope = baseScoped.length - signedInScope;
+  const signedPercent = baseScoped.length > 0 ? Math.round((signedInScope / baseScoped.length) * 100) : 0;
+
+  const filtered = useMemo(() => {
+    const list = baseScoped.filter((g: Row) => {
+      const signed = Boolean(g.guardianSigned);
+      if (signedFilter === 'signed' && !signed) return false;
+      if (signedFilter === 'unsigned' && signed) return false;
+      return true;
+    });
+    return [...list].sort((a: Row, b: Row) => {
+      const pa = person(a.personId);
+      const pb = person(b.personId);
+      const ca = resolveTeacherForPerson(pa).regularClassName || 'ZZZ';
+      const cb = resolveTeacherForPerson(pb).regularClassName || 'ZZZ';
+      return ca.localeCompare(cb, 'pt-BR') || String(pa.name || '').localeCompare(String(pb.name || ''), 'pt-BR');
+    });
+  }, [baseScoped, signedFilter]);
+
+  async function updateGuardianSignature(g: Row, nextSigned: boolean) {
+    if (!canSave || Boolean(g.guardianSigned) === nextSigned) return;
+    setSigningId(g.id);
+    try {
+      await act(
+        {
+          action: 'save',
+          kind: 'gifts',
+          data: {
+            ...g,
+            guardianSigned: nextSigned,
+          },
+        },
+        nextSigned ? 'Assinatura do responsável marcada.' : 'Assinatura marcada como pendente.'
+      );
+    } finally {
+      setSigningId(null);
+    }
+  }
+
+  function formatSignedDate(iso?: string): string {
+    if (!iso) return '';
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(iso));
+    return m ? `${m[3]}/${m[2]}/${m[1]}` : String(iso);
+  }
+
+  function exportFilteredExcel() {
+    if (!filtered.length) return;
+    const rowsOut: Row[] = filtered.map((g: Row) => {
+      const p = person(g.personId);
+      const { classLabel, teacherName } = resolveTeacherForPerson(p);
+      const pend = state.participantPendingSummary?.[p.id] || {
+        hasPending: false,
+        letters: 0,
+        health: 0,
+        profileUpdate: 0,
+        gifts: 0,
+      };
+      const pendTags = [
+        pend.letters > 0 ? `Carta (${pend.letters})` : '',
+        !isTeacher && pend.health > 0 ? `Saúde (${pend.health})` : '',
+        pend.profileUpdate > 0 ? 'Perfil' : '',
+        pend.gifts > 0 ? 'Presente' : '',
+      ].filter(Boolean);
+      const signed = Boolean(g.guardianSigned);
+      return {
+        'Código': [p.codeBr, p.codeVps].filter(Boolean).join(' / ') || p.id,
+        'Participante': p.name || '',
+        'Assinatura do responsável': signed ? 'Assinado' : 'Sem assinatura',
+        'Assinado em': signed ? formatSignedDate(g.guardianSignedAt) : '',
+        'Turma': classLabel,
+        'Professora': teacherName,
+        'Pendências': pend.hasPending ? (pendTags.length ? `Com pendência (${pendTags.join(', ')})` : 'Com pendência ativa') : 'Sem pendências',
+        'Situação do presente': g.status || '',
+        'Presente': g.description || g.giftCode || '',
+        'Código do presente': g.giftCode || '',
+        'Responsável': p.guardian || p.mother || p.father || '',
+        'Telefone': p.phone || '',
+      };
+    });
+    const expSigned = filtered.filter((g: Row) => Boolean(g.guardianSigned)).length;
+    const expUnsigned = filtered.length - expSigned;
+    const expPct = Math.round((expSigned / filtered.length) * 100);
+    rowsOut.push({
+      'Código': 'Resumo',
+      'Participante': `${filtered.length} participante(s) no filtro`,
+      'Assinatura do responsável': `${expSigned} assinado(s) (${expPct}%) · ${expUnsigned} pendente(s)`,
+      'Assinado em': '',
+      'Turma': selectedClasses.length
+        ? selectedClasses.map((cid) => classesById.get(cid)?.name || cid).join(', ')
+        : 'Todas as turmas',
+      'Professora': '',
+      'Pendências': '',
+      'Situação do presente': '',
+      'Presente': '',
+      'Código do presente': '',
+      'Responsável': '',
+      'Telefone': '',
+    });
+    const scopeTag = effectiveScope === 'natal' ? 'Presentes-Natal' : 'Presentes';
+    download(
+      xlsx(rowsOut, 'Presentes'),
+      `${scopeTag}-${state.today || new Date().toISOString().slice(0, 10)}.xlsx`,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+  }
 
   function openWhatsAppDirect(p: Row, g?: Row) {
     const pend = state.participantPendingSummary?.[p.id] || { hasPending: false };
@@ -301,25 +439,36 @@ export default function GiftPanel({
               : 'Importe a lista de Presente de Natal (PDF ou Excel), acompanhe pendências e envie o aviso no WhatsApp.'}
           </p>
         </div>
-        {canImport && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-            <button
-              className="button primary"
-              onClick={() => {
-                setXmasError('');
-                setXmasPreview(null);
-                setXmasRows([]);
-                setXmasFileName('');
-                setXmasOpen(true);
-              }}
-            >
-              <Gift size={16} /> Importar Presente de Natal (PDF / Excel)
-            </button>
-            <button className="button" onClick={importFile}>
-              <Upload size={16} /> Importar outros presentes
-            </button>
-          </div>
-        )}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          <button
+            type="button"
+            className="button"
+            disabled={!filtered.length}
+            onClick={exportFilteredExcel}
+            title="Baixar a lista filtrada de presentes e assinaturas em Excel"
+          >
+            <FileSpreadsheet size={16} /> Baixar Excel ({filtered.length})
+          </button>
+          {canImport && (
+            <>
+              <button
+                className="button primary"
+                onClick={() => {
+                  setXmasError('');
+                  setXmasPreview(null);
+                  setXmasRows([]);
+                  setXmasFileName('');
+                  setXmasOpen(true);
+                }}
+              >
+                <Gift size={16} /> Importar Presente de Natal (PDF / Excel)
+              </button>
+              <button className="button" onClick={importFile}>
+                <Upload size={16} /> Importar outros presentes
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="tabs" style={{ marginBottom: 12 }}>
@@ -331,6 +480,71 @@ export default function GiftPanel({
         </button>
       </div>
 
+      {/* Resumo de assinaturas do responsável (atualizado conforme as turmas e filtros escolhidos) */}
+      <div
+        style={{
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))',
+          gap: 10,
+          marginBottom: 14,
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setSignedFilter('all')}
+          style={{
+            textAlign: 'left',
+            padding: '10px 14px',
+            borderRadius: 12,
+            border: signedFilter === 'all' ? '2px solid var(--brand, #6743a2)' : '1px solid var(--line, #e5e7eb)',
+            background: 'var(--surface-2, rgba(103,67,162,0.05))',
+            cursor: 'pointer',
+          }}
+        >
+          <small style={{ display: 'block', opacity: 0.75, fontWeight: 600 }}>TOTAL NO FILTRO</small>
+          <strong style={{ fontSize: 20, display: 'block' }}>{baseScoped.length}</strong>
+          <small>{selectedClasses.length ? `${selectedClasses.length} turma(s) selecionada(s)` : 'Todas as turmas'}</small>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSignedFilter(signedFilter === 'signed' ? 'all' : 'signed')}
+          style={{
+            textAlign: 'left',
+            padding: '10px 14px',
+            borderRadius: 12,
+            border: signedFilter === 'signed' ? '2px solid #15803d' : '1px solid rgba(21,128,61,0.35)',
+            background: 'rgba(21,128,61,0.08)',
+            cursor: 'pointer',
+          }}
+        >
+          <small style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#15803d', fontWeight: 700 }}>
+            <CheckCircle2 size={14} /> ASSINADOS
+          </small>
+          <strong style={{ fontSize: 20, display: 'block', color: '#15803d' }}>
+            {signedInScope} <span style={{ fontSize: 13, fontWeight: 600 }}>({signedPercent}%)</span>
+          </strong>
+          <small>Clique para ver só assinados</small>
+        </button>
+        <button
+          type="button"
+          onClick={() => setSignedFilter(signedFilter === 'unsigned' ? 'all' : 'unsigned')}
+          style={{
+            textAlign: 'left',
+            padding: '10px 14px',
+            borderRadius: 12,
+            border: signedFilter === 'unsigned' ? '2px solid #c2410c' : '1px solid rgba(194,65,12,0.35)',
+            background: 'rgba(194,65,12,0.08)',
+            cursor: 'pointer',
+          }}
+        >
+          <small style={{ display: 'flex', alignItems: 'center', gap: 5, color: '#c2410c', fontWeight: 700 }}>
+            <PenLine size={14} /> SEM ASSINATURA
+          </small>
+          <strong style={{ fontSize: 20, display: 'block', color: '#c2410c' }}>{unsignedInScope}</strong>
+          <small>Clique para ver quem falta assinar</small>
+        </button>
+      </div>
+
       <div className="filters">
         <input
           aria-label="Buscar presente"
@@ -338,28 +552,108 @@ export default function GiftPanel({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
         />
+        <select aria-label="Filtrar por assinatura do responsável" value={signedFilter} onChange={(e) => setSignedFilter(e.target.value as any)}>
+          <option value="all">Assinatura: Todas ({baseScoped.length})</option>
+          <option value="signed">Assinados ({signedInScope})</option>
+          <option value="unsigned">Sem assinatura ({unsignedInScope})</option>
+        </select>
         <select aria-label="Filtrar por pendências" value={pendingFilter} onChange={(e) => setPendingFilter(e.target.value as any)}>
           <option value="all">Todas as pendências</option>
           <option value="pending">Com pendências ativas</option>
           <option value="clear">Sem pendências</option>
         </select>
-        {!isTeacher && (state.classes || []).length > 0 && (
-          <select aria-label="Filtrar por turma" value={classFilter} onChange={(e) => setClassFilter(e.target.value)}>
-            <option value="">Todas as turmas / professoras</option>
-            {(state.classes || []).map((c: Row) => (
-              <option key={c.id} value={c.id}>
-                {c.name} {c.teacher ? `· ${c.teacher}` : ''}
-              </option>
-            ))}
-          </select>
-        )}
       </div>
+
+      {/* Filtro multi-turmas: selecione quantas turmas precisar */}
+      {sortedClasses.length > 1 && (
+        <div
+          style={{
+            marginBottom: 14,
+            padding: '10px 12px',
+            borderRadius: 12,
+            border: '1px solid var(--line, #e5e7eb)',
+            background: 'var(--surface-2, rgba(103,67,162,0.03))',
+          }}
+        >
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+            <strong style={{ fontSize: 13 }}>
+              Filtrar turmas {selectedClasses.length > 0 ? `(${selectedClasses.length} selecionada${selectedClasses.length === 1 ? '' : 's'})` : '(todas)'}:
+            </strong>
+            <button
+              type="button"
+              className={'button' + (selectedClasses.length === 0 ? ' primary' : '')}
+              style={{ padding: '4px 10px', fontSize: 12 }}
+              onClick={() => setSelectedClasses([])}
+            >
+              Todas
+            </button>
+            {regularAHIds.length > 0 && (
+              <button
+                type="button"
+                className="button"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setSelectedClasses(regularAHIds)}
+              >
+                Turmas A a H
+              </button>
+            )}
+            {larClassIds.length > 0 && (
+              <button
+                type="button"
+                className="button"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => setSelectedClasses(larClassIds)}
+              >
+                Atendimento no lar
+              </button>
+            )}
+            {selectedClasses.length > 0 && (
+              <button
+                type="button"
+                className="text-button"
+                style={{ fontSize: 12, padding: '2px 6px' }}
+                onClick={() => setSelectedClasses([])}
+              >
+                Limpar turmas
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+            {sortedClasses.map((c: Row) => {
+              const active = selectedClasses.includes(c.id);
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => toggleClassFilter(c.id)}
+                  aria-pressed={active}
+                  style={{
+                    padding: '5px 10px',
+                    borderRadius: 999,
+                    fontSize: 12,
+                    fontWeight: active ? 700 : 500,
+                    cursor: 'pointer',
+                    border: active ? '1.5px solid var(--brand, #6743a2)' : '1px solid var(--line, #d1d5db)',
+                    background: active ? 'var(--brand, #6743a2)' : 'transparent',
+                    color: active ? '#fff' : 'inherit',
+                  }}
+                >
+                  {active ? '✓ ' : ''}
+                  {c.name}
+                  {c.teacher ? ` · ${c.teacher.split(' ')[0]}` : ''}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div className="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Participante / Turma</th>
+              <th>Assinatura do responsável</th>
               <th>Presente</th>
               <th>Pendências do participante</th>
               <th>WhatsApp do responsável</th>
@@ -399,6 +693,49 @@ export default function GiftPanel({
                     </div>
                   </td>
                   <td>
+                    {(() => {
+                      const signed = Boolean(g.guardianSigned);
+                      const isUpdating = signingId === g.id;
+                      if (!canSave) {
+                        return (
+                          <span className={'badge ' + (signed ? 'green' : 'amber')}>
+                            {signed ? 'Assinado' : 'Sem assinatura'}
+                          </span>
+                        );
+                      }
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-start' }}>
+                          <select
+                            aria-label={`Assinatura do responsável de ${p.name}`}
+                            value={signed ? 'signed' : 'unsigned'}
+                            disabled={busy || isUpdating}
+                            onChange={(e) => updateGuardianSignature(g, e.target.value === 'signed')}
+                            style={{
+                              padding: '6px 28px 6px 10px',
+                              borderRadius: 999,
+                              fontWeight: 700,
+                              fontSize: 12.5,
+                              cursor: 'pointer',
+                              border: signed ? '1.5px solid #15803d' : '1.5px solid #c2410c',
+                              backgroundColor: signed ? '#dcfce7' : '#ffedd5',
+                              color: signed ? '#166534' : '#9a3412',
+                              minWidth: 145,
+                            }}
+                          >
+                            <option value="unsigned">Sem assinatura</option>
+                            <option value="signed">Assinado ✓</option>
+                          </select>
+                          {signed && g.guardianSignedAt && (
+                            <small style={{ color: '#15803d', fontSize: 11.5 }}>
+                              Em {formatSignedDate(g.guardianSignedAt)}
+                              {g.guardianSignedBy ? ` · ${firstName(g.guardianSignedBy)}` : ''}
+                            </small>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </td>
+                  <td>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
                       <strong>{g.description || g.giftCode}</strong>
                       <small>{g.giftCode}</small>
@@ -433,7 +770,7 @@ export default function GiftPanel({
                       <button type="button" className="button" onClick={() => openMessagePreview(p, g)}>
                         Prévia / copiar
                       </button>
-                      {canSave && (
+                      {canFullEdit && (
                         <button type="button" className="button" onClick={() => setEditing({ ...g })}>
                           Atualizar
                         </button>
@@ -659,6 +996,16 @@ export default function GiftPanel({
               }}
             >
               <div className="form-grid">
+                <label className="field wide">
+                  <span>Assinatura do responsável</span>
+                  <select
+                    value={editing.guardianSigned ? 'signed' : 'unsigned'}
+                    onChange={(e) => setEditing({ ...editing, guardianSigned: e.target.value === 'signed' })}
+                  >
+                    <option value="unsigned">Sem assinatura</option>
+                    <option value="signed">Assinado</option>
+                  </select>
+                </label>
                 <label className="field wide">
                   <span>Categoria</span>
                   <select
