@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { ClipboardCheck, Phone, UserCheck } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
+import CompassionPendingIcons from './compassion-pending-icons';
 import { age } from '../server/policy';
 import { programDisplayLabel } from '../server/br-registrations';
 import { teacherColor } from '../server/schedule-view';
@@ -160,7 +161,7 @@ export default function ClassWorkspace({
                   <button type="button" className="person-cell class-member-main" onClick={() => openPerson(p)}>
                     <span>
                     <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
-                      <strong>{p.name}</strong>
+                      <strong>{p.name}<CompassionPendingIcons personId={p.id} summary={state.participantPendingSummary} /></strong>
                       {(p.programs || []).map((pr: string) => (
                         <span key={pr} className={'badge ' + (pr === 'VPS' ? 'blue' : pr === 'Sobrevivência' ? 'green' : 'purple')}>
                           {programDisplayLabel(pr)}

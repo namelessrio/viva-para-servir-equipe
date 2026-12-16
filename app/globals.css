@@ -740,3 +740,8 @@ html,body,.main-shell,main{max-width:100%;overflow-x:clip}
   .gift-responsive-table .gift-check-group .gift-check-pill{flex:1;justify-content:center;min-height:42px;font-size:13.5px !important}
   .gift-responsive-table .gift-wa-actions .button{flex:1 1 auto;justify-content:center;min-height:40px}
 }
+
+/* Red inline Compassion pending icons (Camera = Foto Compassion, Mail = Carta pendente) */
+.pending-icons-inline{display:inline-flex;align-items:center;gap:4px;margin-left:6px;vertical-align:middle}
+.pending-icon-pill{display:inline-flex;align-items:center;justify-content:center;width:21px;height:21px;border-radius:999px;background:rgba(220,38,38,.12);color:#dc2626;border:1px solid rgba(220,38,38,.36);flex-shrink:0}
+:root[data-theme="dark"] .pending-icon-pill{background:rgba(239,68,68,.2);color:#f87171;border-color:rgba(248,113,113,.45)}

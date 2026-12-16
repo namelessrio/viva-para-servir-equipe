@@ -13,11 +13,13 @@ import {
   Save,
 } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
+import CompassionPendingIcons from './compassion-pending-icons';
 import { download, xlsx } from './spreadsheets';
 
 type Row = Record<string, any>;
 
 const STANDARD_NEEDS = [
+  'Fotos Compassion',
   'Foto atualizada',
   'Peso e altura / avaliação de saúde',
   'Informações escolares',
@@ -55,6 +57,7 @@ export default function ProfileUpdatesPanel({
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('open');
   const [reviewFilter, setReviewFilter] = useState('');
+  const [needFilter, setNeedFilter] = useState('');
   const [groupFilter, setGroupFilter] = useState('');
   const [editing, setEditing] = useState<Row | null>(null);
   const [creating, setCreating] = useState<{ personId: string; needs: string[]; reviewStatus: string; comments: string } | null>(null);
@@ -62,11 +65,14 @@ export default function ProfileUpdatesPanel({
   const personById = (id: string) => state.people.find((p: Row) => p.id === id) || { id, name: 'Participante' };
 
   const filtered = rows.filter((r) => {
-    if (statusFilter === 'open' && r.status === 'completed') return false;
+    const hasSearch = Boolean(search.trim());
+    // When searching by name/BR on default "open" filter, also include completed records so Fotos Compassion history is always discoverable
+    if (statusFilter === 'open' && !hasSearch && r.status === 'completed') return false;
     if (statusFilter !== 'open' && statusFilter !== 'all' && r.status !== statusFilter) return false;
     if (reviewFilter && r.reviewStatus !== reviewFilter) return false;
+    if (needFilter === 'fotos_compassion' && !(r.needs || []).some((n: string) => /foto/i.test(n))) return false;
     if (groupFilter && !(r.assignedClassIds || []).includes(groupFilter)) return false;
-    if (!search.trim()) return true;
+    if (!hasSearch) return true;
     const hay = [
       r.name,
       r.code,
@@ -268,6 +274,10 @@ export default function ProfileUpdatesPanel({
             <option value="completed">Sem pendências · Concluídas ({pu.counts?.completed ?? 0})</option>
             <option value="all">Todas ({rows.length})</option>
           </select>
+          <select aria-label="Tipo de pendência" value={needFilter} onChange={(e) => setNeedFilter(e.target.value)}>
+            <option value="">Todos os itens</option>
+            <option value="fotos_compassion">Fotos Compassion</option>
+          </select>
           <select aria-label="Status de revisão" value={reviewFilter} onChange={(e) => setReviewFilter(e.target.value)}>
             <option value="">Todas as revisões</option>
             <option value="Returned to FCP">Returned to FCP (devolvido)</option>
@@ -312,7 +322,7 @@ export default function ProfileUpdatesPanel({
                       <button className="person-cell" onClick={() => onOpenPerson(person)}>
                         <ParticipantAvatar person={person} profile={profile} />
                         <span>
-                          <strong>{item.name}</strong>
+                          <strong>{item.name}<CompassionPendingIcons personId={item.personId} summary={state.participantPendingSummary} /></strong>
                           <small>
                             {item.code} · foto: {fmtDate(item.lastPhotoDate)}
                           </small>

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CalendarDays, Check, Users } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
+import CompassionPendingIcons from './compassion-pending-icons';
 import { cancelledDay, monthMeetings, monthlyAttendance } from '../server/monthly-attendance';
 import { teacherColor } from '../server/schedule-view';
 
@@ -423,7 +424,7 @@ export default function AttendancePanel({
                             <ParticipantAvatar person={p} profile={profile} allowUpload onClickAvatar={() => onOpenPerson(p)} />
                             <button type="button" className="person-cell att-person-btn" onClick={() => onOpenPerson(p)}>
                               <span>
-                                <strong>{p.name}</strong>
+                                <strong>{p.name}<CompassionPendingIcons personId={p.id} summary={state.participantPendingSummary} /></strong>
                                 <small>{personCode(p)}</small>
                               </span>
                             </button>
@@ -607,7 +608,7 @@ export default function AttendancePanel({
                               <ParticipantAvatar person={p} profile={profile} allowUpload onClickAvatar={() => onOpenPerson(p)} />
                               <button type="button" className="person-cell att-person-btn" onClick={() => onOpenPerson(p)}>
                                 <span>
-                                  <strong>{p.name}</strong>
+                                  <strong>{p.name}<CompassionPendingIcons personId={p.id} summary={state.participantPendingSummary} /></strong>
                                   <small>{personCode(p)}</small>
                                   {signedGiftPersonIds.has(p.id) && (
                                     <span className="badge green" style={{ marginTop: 3, fontSize: 11, padding: '2px 7px' }}>

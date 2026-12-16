@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
+import CompassionPendingIcons from './compassion-pending-icons';
 import { letterStage } from '../server/policy';
 import { planVpsLetterRenumbering } from '../server/vps-letters';
 import { teacherColor } from '../server/schedule-view';
@@ -640,7 +641,7 @@ export default function LettersPanel({
                       <button type="button" className="person-cell" onClick={() => onOpenPerson(p)}>
                         <ParticipantAvatar person={p} profile={profile} />
                         <span>
-                          <strong>{p.name}</strong>
+                          <strong>{p.name}<CompassionPendingIcons personId={p.id} summary={state.participantPendingSummary} /></strong>
                           <small>
                             {[p.codeBr, p.codeVps].filter(Boolean).join(' · ')} · {tName}
                           </small>

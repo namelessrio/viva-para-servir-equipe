@@ -325,15 +325,17 @@ async function state(u:Actor,month=today().slice(0,7)){
  const activePu=enrichedPu.filter((x:any)=>x.personStatus!=='inativo');
  const inactivePu=enrichedPu.filter((x:any)=>x.personStatus==='inativo');
  const profileUpdates={rows:activePu,inactive:inactivePu,sourceDate:activePu[0]?.sourceDate||today(),sourceCount:activePu.length,canManage:can(u,'save','profileUpdates'),counts:{total:activePu.length,pending:activePu.filter((x:any)=>x.status==='pending').length,reported:activePu.filter((x:any)=>x.status==='reported').length,completed:activePu.filter((x:any)=>x.status==='completed').length}};
- const participantPendingSummary:Record<string,{hasPending:boolean;letters:number;health:number;profileUpdate:number;gifts:number}>={};
+ const participantPendingSummary:Record<string,{hasPending:boolean;letters:number;health:number;profileUpdate:number;gifts:number;compassionPhoto:boolean}>={};
  for(const p of visiblePeople){
   const lCount=(all.letters||[]).filter((l:any)=>l.personId===p.id&&['pendente','entrega_conferir'].includes(letterStage(l.status))).length;
   const pHealth=(all.health||[]).filter((h:any)=>h.personId===p.id);
    const hasSummaryHealth=pHealth.some((h:any)=>h.recordKind==='summary'||h.type==='Avaliação médica anual');
    const hCount=pHealth.filter((h:any)=>!(hasSummaryHealth&&h.recordKind==='appointment')&&!isHealthCompletedStatus(h.status)).length;
-  const puCount=(all.profileUpdates||[]).filter((uItem:any)=>(uItem.personId===p.id||(uItem.code&&(uItem.code===p.codeBr||uItem.code===p.codeVps)))&&uItem.status!=='completed').length;
+  const matchedPu=(all.profileUpdates||[]).filter((uItem:any)=>(uItem.personId===p.id||(uItem.code&&(uItem.code===p.codeBr||uItem.code===p.codeVps)))&&uItem.status!=='completed');
+  const puCount=matchedPu.length;
+  const compassionPhoto=matchedPu.some((item:any)=>{const d=new Set(item.doneItems||[]);return (item.needs||[]).some((n:string)=>/foto/i.test(n)&&!d.has(n));});
   const gCount=(all.gifts||[]).filter((g:any)=>g.personId===p.id&&String(g.status||'').toLowerCase()!=='entregue'&&Boolean(String(g.pending||'').trim())).length;
-  participantPendingSummary[p.id]={hasPending:lCount+hCount+puCount+gCount>0,letters:lCount,health:hCount,profileUpdate:puCount,gifts:gCount};
+  participantPendingSummary[p.id]={hasPending:lCount+hCount+puCount+gCount>0,letters:lCount,health:hCount,profileUpdate:puCount,gifts:gCount,compassionPhoto};
  }
  const canAssignTeachers=canAssignClassTeachers(u);
  const teacherAccounts=canAssignTeachers

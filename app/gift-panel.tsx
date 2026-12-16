@@ -2,6 +2,7 @@
 import { useMemo, useState } from 'react';
 import { Check, CheckCircle2, Copy, FileSpreadsheet, Gift, MessageCircle, PackageCheck, PenLine, Search, Upload, X } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
+import CompassionPendingIcons from './compassion-pending-icons';
 import { download, readSpreadsheet, xlsx } from './spreadsheets';
 import { readLettersOrGiftsPDF } from './pdf-import';
 import { formatAttendanceShiftsBlock, getNextAttendanceShifts } from '../server/attendance-shifts';
@@ -714,7 +715,10 @@ export default function GiftPanel({
                   <div className="person-cell" style={{ alignItems: 'center' }}>
                     <ParticipantAvatar person={p} profile={profile} />
                     <div style={{ minWidth: 0 }}>
-                      <strong style={{ display: 'block', fontSize: 15 }}>{p.name}</strong>
+                      <strong style={{ display: 'block', fontSize: 15 }}>
+                        {p.name}
+                        <CompassionPendingIcons personId={p.id} summary={state.participantPendingSummary} />
+                      </strong>
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 3 }}>
                         <span className="badge purple">{participantCode}</span>
                         <span className="badge gray">{classLabel}</span>
@@ -800,9 +804,10 @@ export default function GiftPanel({
               };
               const phoneDigits = firstWhatsAppDigits(p.phone || '');
               const pendTags = [
+                pend.compassionPhoto ? 'Foto Compassion' : '',
                 pend.letters > 0 ? `Carta (${pend.letters})` : '',
                 !isTeacher && pend.health > 0 ? `Médico (${pend.health})` : '',
-                pend.profileUpdate > 0 ? 'Perfil' : '',
+                pend.profileUpdate > 0 && !pend.compassionPhoto ? 'Perfil' : '',
                 pend.gifts > 0 ? 'Presente' : '',
               ].filter(Boolean);
               const signed = Boolean(g.guardianSigned);
@@ -814,7 +819,7 @@ export default function GiftPanel({
                     <div className="person-cell">
                       <ParticipantAvatar person={p} profile={profile} />
                       <span>
-                        <strong>{p.name}</strong>
+                        <strong>{p.name}<CompassionPendingIcons personId={p.id} summary={state.participantPendingSummary} /></strong>
                         <small>{[p.codeBr, p.codeVps].filter(Boolean).join(' · ')}</small>
                         <small>
                           {classLabel} · Prof.: {teacherName}

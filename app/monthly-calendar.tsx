@@ -6,6 +6,7 @@ import { ALL_MODALITIES, computeMonthlyFrequencyReport, type ModalityKey } from 
 import { download, xlsx, readSpreadsheet } from './spreadsheets';
 import { matrixRows, matrixChanges } from './monthly-matrix';
 import ParticipantAvatar from './participant-avatar';
+import CompassionPendingIcons from './compassion-pending-icons';
 import { teacherColor } from '../server/schedule-view';
 
 const names = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
@@ -572,7 +573,7 @@ export default function MonthlyCalendar({
                           >
                             <ParticipantAvatar person={personObj} profile={profile} />
                             <span>
-                              <strong>{row.name}</strong>
+                              <strong>{row.name}<CompassionPendingIcons personId={row.personId} summary={state.participantPendingSummary} /></strong>
                               <small>
                                 {row.code} · {row.modality}
                               </small>
@@ -660,7 +661,7 @@ export default function MonthlyCalendar({
                       >
                         <ParticipantAvatar person={r.person} profile={profile} />
                         <span>
-                          <strong>{r.name}</strong>
+                          <strong>{r.name}<CompassionPendingIcons personId={r.person?.id} summary={state.participantPendingSummary} /></strong>
                           <small>
                             {r.code} · {r.modality}
                           </small>
