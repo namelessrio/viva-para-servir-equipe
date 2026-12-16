@@ -130,6 +130,10 @@ export default function AttendancePanel({
     [state.people]
   );
   const attendance: Row[] = state.attendance || [];
+  const signedGiftPersonIds = useMemo(
+    () => new Set<string>((state.gifts || []).filter((g: Row) => Boolean(g.guardianSigned)).map((g: Row) => String(g.personId))),
+    [state.gifts]
+  );
 
   const visibleClasses = useMemo(
     () =>
@@ -178,7 +182,9 @@ export default function AttendancePanel({
       ''
     );
     for (const r of rows) {
-      const effectivePresent = (r.days || []).filter((d: Row) => d.day <= state.today && d.status !== 'F').length;
+      const effectivePresent = (r.days || []).filter(
+        (d: Row) => (d.day <= state.today && d.status !== 'F') || (d.day > state.today && d.mark?.status === 'P')
+      ).length;
       const pct = r.expected ? Math.round((effectivePresent / r.expected) * 10000) / 100 : null;
       map.set(`${r.groupId}:${r.personId}`, { present: effectivePresent, expected: r.expected, percentage: pct });
     }
@@ -598,6 +604,11 @@ export default function AttendancePanel({
                                 <span>
                                   <strong>{p.name}</strong>
                                   <small>{personCode(p)}</small>
+                                  {signedGiftPersonIds.has(p.id) && (
+                                    <span className="badge green" style={{ marginTop: 3, fontSize: 11, padding: '2px 7px' }}>
+                                      Presente assinado ✓
+                                    </span>
+                                  )}
                                 </span>
                               </button>
                             </div>

@@ -86,7 +86,7 @@ export function computeMonthlyFrequencyReport(params: {
       const person = peopleById.get(row.personId);
       const modalities = personModalities(person, 'regular');
       const days = (row.days || []).map((d: Row) => {
-        if (d.day > params.today) return { ...d, status: 'previsto' };
+        if (d.day > params.today) return d.mark?.status === 'P' ? { ...d, status: 'P' } : { ...d, status: 'previsto' };
         return { ...d, status: d.status === 'F' ? 'F' : 'P' };
       });
       const present = days.filter((d: Row) => d.status === 'P').length;

@@ -225,5 +225,19 @@ await test('gifts guardianSigned persists with metadata and teachers can only to
  assert.ok(rDeliver.data.record.deliveredAt);
  assert.equal(rDeliver.data.record.deliveredBy,'José Ramon');
  assert.equal(rDeliver.data.record.description,'Presente de Natal');
+
+ // Marking guardianSigned=true automatically records P for the student's scheduled classes that week
+ const regStudent=dirBefore.people.find(p=>p.classIds.includes('F'));
+ assert.ok(regStudent);
+ const gReg=await call({action:'save',kind:'gifts',data:{personId:regStudent.id,giftCode:'NATAL-WEEK-ATT',description:'Presente de Natal',category:'natal',status:'pendente',guardianSigned:true}});
+ assert.equal(gReg.status,200);
+ const afterSign=(await call()).data;
+ const autoMarks=afterSign.attendance.filter(a=>a.personId===regStudent.id&&a.giftSignedAuto&&a.giftId===gReg.data.record.id);
+ assert.ok(autoMarks.length>=1&&autoMarks.every(a=>a.status==='P'));
+ // Unchecking guardianSigned removes only the auto-created marks
+ const gUn=await call({action:'save',kind:'gifts',data:{...gReg.data.record,guardianSigned:false}});
+ assert.equal(gUn.status,200);
+ const afterUn=(await call()).data;
+ assert.equal(afterUn.attendance.filter(a=>a.personId===regStudent.id&&a.giftSignedAuto&&a.giftId===gReg.data.record.id).length,0);
 });
 after(()=>sql.close());

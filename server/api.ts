@@ -1,5 +1,5 @@
 import {contactRows} from './contacts';
-import {monthlyAttendance,cancelledDay} from './monthly-attendance';
+import {monthlyAttendance,monthMeetings,cancelledDay} from './monthly-attendance';
 import {compensatedAttendance} from './attendance-compensation';
 import {validCPF,completeProfile,letterCode} from './volunteer-profile';
 import {checkWorkshopChange} from './workshop-changes';
@@ -373,6 +373,64 @@ export function isSameOrigin(req:Request,url:URL){
  if(fwdHost&&origin===`${fwdProto}://${fwdHost}`)return true;
  return false;
 }
+// When a gift is marked as signed by the guardian, automatically count the participant as Present (P)
+// for all scheduled class meetings in that week (regular, oficina, regular_jiu, and Atendimento no lar).
+async function syncGiftSignatureWeeklyAttendance(u:Actor,gift:any,signed:boolean){
+ const person=await get('people',gift.personId);
+ if(!person||person.archived||person.status==='inativo')return;
+ const [allClasses,allPlans,allNoProject,allAttendance]=await Promise.all([rows('classes'),rows('monthlyPlans'),rows('noProject'),rows('attendance')]);
+ const signedDay=/^\d{4}-\d{2}-\d{2}/.test(String(gift.guardianSignedAt||''))?String(gift.guardianSignedAt).slice(0,10):today();
+ const weekStart=monday(signedDay);
+ const baseDate=new Date(weekStart+'T12:00:00Z');
+ const weekDates=Array.from({length:7},(_,i)=>{const d=new Date(baseDate.getTime()+i*86400000);return d.toISOString().slice(0,10)});
+ const months=[...new Set(weekDates.map(d=>d.slice(0,7)))];
+ const personClasses=allClasses.filter((c:any)=>(person.classIds||[]).includes(c.id));
+ if(!signed){
+  for(const a of allAttendance){
+   if(a.personId===person.id&&a.giftSignedAuto&&a.giftId===gift.id){
+    await write(u,'attendance',a,a,'remover presença automática após desmarcar assinatura de presente',true);
+   }
+  }
+  return;
+ }
+ for(const c of personClasses){
+  if(c.type==='lar'){
+   const mKey=signedDay.slice(0,7);
+   const monthVisits=allAttendance.filter((a:any)=>a.personId===person.id&&a.classId===c.id&&String(a.day||'').startsWith(mKey));
+   if(monthVisits.some((a:any)=>monday(a.day)===weekStart))continue;
+   const usedSlots=new Set(monthVisits.map((a:any)=>Number(a.slot||1)));
+   const freeSlot=!usedSlots.has(1)?1:(!usedSlots.has(2)?2:0);
+   if(!freeSlot)continue;
+   const naturalId=`survival:${person.id}:${c.id}:${mKey}:${freeSlot}`;
+   const old=await get('attendance',naturalId);
+   const next={id:old?.id||naturalId,personId:person.id,classId:c.id,day:signedDay,slot:freeSlot,status:'P',reason:'Presença automática por assinatura de presente na semana',actor:u.id,survivalVisit:true,giftSignedAuto:true,giftId:gift.id,originalStatus:'P',version:old?.archived?undefined:old?.version};
+   await write(u,'attendance',next,old?.archived?null:old,'presença automática semanal por assinatura de presente',false);
+   continue;
+  }
+  let targetDays:string[]=[];
+  if(c.type==='regular'){
+   for(const m of months){
+    for(const mt of monthMeetings(c,m,allClasses,allPlans,allNoProject)){
+     if(mt.week===weekStart&&!mt.cancelled)targetDays.push(mt.day);
+    }
+   }
+  }else{
+   const wds=new Set<number>((c.sessions||[]).map((s:any)=>Number(s.day)).filter((d:number)=>Number.isInteger(d)&&d>=0&&d<=6));
+   if(wds.size){
+    targetDays=weekDates.filter(d=>wds.has(new Date(d+'T12:00:00Z').getUTCDay())&&!cancelledDay(d,c.id,allNoProject));
+   }
+  }
+  for(const d of [...new Set(targetDays)]){
+   const naturalId=`${person.id}:${c.id}:${d}:1`;
+   const existing=allAttendance.find((a:any)=>a.personId===person.id&&a.classId===c.id&&a.day===d&&Number(a.slot||1)===1);
+   const old=existing||(await get('attendance',naturalId));
+   if(old&&!old.archived&&old.status==='P'&&!old.giftSignedAuto)continue;
+   const next={id:old?.id||naturalId,personId:person.id,classId:c.id,day:d,slot:1,status:'P',reason:'Presença automática por assinatura de presente na semana',actor:u.id,giftSignedAuto:true,giftId:gift.id,originalStatus:old?.originalStatus||'P',version:old?.archived?undefined:old?.version};
+   await write(u,'attendance',next,old?.archived?null:old,'presença automática semanal por assinatura de presente',false);
+  }
+ }
+}
+
 export async function handle(req:Request){try{
  if(!env.DB)return json({error:'Banco de teste ainda em preparação.'},503);
  const u=await actor(req),url=new URL(req.url);
@@ -482,6 +540,9 @@ export async function handle(req:Request){try{
  }
  if(b.action==='save'){
   const kind=str(b.kind,30);if(!['people','classes','letters','gifts','health','sponsors'].includes(kind))fail('Recurso inválido.');const old=b.data?.id?await get(kind,b.data.id):null;if(old?.archived)fail('Registro arquivado. Restaure antes de editar.',409);if(old)await accessible(u,kind,old);const value=await validate(u,kind,b.data||{},old);const saved=await write(u,kind,value,old);
+  if(kind==='gifts'&&Boolean(saved.guardianSigned)!==Boolean(old?.guardianSigned)){
+   await syncGiftSignatureWeeklyAttendance(u,saved,Boolean(saved.guardianSigned));
+  }
   if(kind==='classes'&&Array.isArray(saved.teacherIds)&&saved.teacherIds.length>0&&canAssignClassTeachers(u)){
    const allUsers=await rows('users');
    const selectedIdSet=new Set(saved.teacherIds);

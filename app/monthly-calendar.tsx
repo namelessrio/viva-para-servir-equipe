@@ -581,8 +581,16 @@ export default function MonthlyCalendar({
                           const cellClass = statusLabel === 'P' ? 'pf-cell is-p' : 'pf-cell is-f';
                           return (
                             <td key={d.day}>
-                              {!isPastOrToday ? (
+                              {!isPastOrToday && d.status !== 'P' ? (
                                 'Previsto'
+                              ) : !isPastOrToday && d.status === 'P' ? (
+                                <span
+                                  className="pf-cell is-p"
+                                  style={{ display: 'inline-grid', placeItems: 'center' }}
+                                  title="Presença contabilizada por assinatura de presente na semana"
+                                >
+                                  P
+                                </span>
                               ) : canToggle ? (
                                 <button
                                   type="button"
