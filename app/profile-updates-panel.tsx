@@ -1,6 +1,8 @@
 'use client';
 import { useState } from 'react';
 import {
+  Camera,
+  Check,
   CheckCircle2,
   Clock,
   Download,
@@ -13,7 +15,6 @@ import {
   Save,
 } from 'lucide-react';
 import ParticipantAvatar from './participant-avatar';
-import CompassionPendingIcons from './compassion-pending-icons';
 import { download, xlsx } from './spreadsheets';
 
 type Row = Record<string, any>;
@@ -66,8 +67,8 @@ export default function ProfileUpdatesPanel({
 
   const filtered = rows.filter((r) => {
     const hasSearch = Boolean(search.trim());
-    // When searching by name/BR on default "open" filter, also include completed records so Fotos Compassion history is always discoverable
-    if (statusFilter === 'open' && !hasSearch && r.status === 'completed') return false;
+    // When searching by name/BR or right after toggling an item (for 1-tap undo), keep completed items visible
+    if (statusFilter === 'open' && !hasSearch && !recentlyToggledIds.includes(r.id) && r.status === 'completed') return false;
     if (statusFilter !== 'open' && statusFilter !== 'all' && r.status !== statusFilter) return false;
     if (reviewFilter && r.reviewStatus !== reviewFilter) return false;
     if (needFilter === 'fotos_compassion' && !(r.needs || []).some((n: string) => /foto/i.test(n))) return false;
@@ -117,6 +118,48 @@ export default function ProfileUpdatesPanel({
       `VPS-Atualizacao-Pendencias-${state.today}.xlsx`,
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
     );
+  }
+
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
+  const [recentlyToggledIds, setRecentlyToggledIds] = useState<string[]>([]);
+
+  async function toggleNeedItem(item: Row, need: string) {
+    const isTeacher = state.actor?.role === 'professor';
+    const canToggleThis = canManage || (isTeacher && (item.assignedClassIds || []).some((cid: string) => (state.actor?.groups || []).includes(cid)));
+    if (!canToggleThis || busy || togglingKey) return;
+    const allNeeds: string[] = item.needs || [];
+    const currentDone = new Set<string>(item.status === 'completed' ? allNeeds : (item.doneItems || []));
+    const wasDone = currentDone.has(need);
+    if (wasDone) {
+      currentDone.delete(need);
+    } else {
+      currentDone.add(need);
+    }
+    const nextDone = [...currentDone];
+    const allDoneNow = allNeeds.length > 0 && allNeeds.every((n) => currentDone.has(n));
+    const nextStatus = allDoneNow ? (canManage ? 'completed' : 'reported') : 'pending';
+    setTogglingKey(`${item.id}:${need}`);
+    setRecentlyToggledIds((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
+    try {
+      await act(
+        {
+          action: 'saveProfileUpdate',
+          id: item.id,
+          version: item.version,
+          status: nextStatus,
+          needs: allNeeds,
+          doneItems: nextDone,
+          completionMethod: allDoneNow
+            ? (canManage ? 'conferência e atualização realizada' : 'atualização informada pelo professor')
+            : item.completionMethod || '',
+        },
+        wasDone
+          ? `"${need}" reaberto para ${item.name} (pendente).`
+          : `"${need}" marcado como concluído para ${item.name}!`
+      );
+    } finally {
+      setTogglingKey(null);
+    }
   }
 
   async function quickComplete(item: Row) {
@@ -322,7 +365,7 @@ export default function ProfileUpdatesPanel({
                       <button className="person-cell" onClick={() => onOpenPerson(person)}>
                         <ParticipantAvatar person={person} profile={profile} />
                         <span>
-                          <strong>{item.name}<CompassionPendingIcons personId={item.personId} summary={state.participantPendingSummary} /></strong>
+                          <strong>{item.name}</strong>
                           <small>
                             {item.code} · foto: {fmtDate(item.lastPhotoDate)}
                           </small>
@@ -345,16 +388,35 @@ export default function ProfileUpdatesPanel({
                             .join(' · ')}
                         </small>
                       )}
-                      <div className="badges" style={{ flexWrap: 'wrap', gap: 4 }}>
-                        {(item.needs || []).map((n: string) => (
-                          <span
-                            key={n}
-                            className={'badge ' + (item.status === 'completed' || doneSet.has(n) ? 'green' : 'gray')}
-                          >
-                            {item.status === 'completed' || doneSet.has(n) ? '✓ ' : ''}
-                            {n}
-                          </span>
-                        ))}
+                      <div className="badges" style={{ flexWrap: 'wrap', gap: 6 }}>
+                        {(item.needs || []).map((n: string) => {
+                          const isDone = item.status === 'completed' || doneSet.has(n);
+                          const isPhotoNeed = /foto/i.test(n);
+                          const isSavingThis = togglingKey === `${item.id}:${n}`;
+                          const isTeacher = state.actor?.role === 'professor';
+                          const canToggleThis = canManage || (isTeacher && (item.assignedClassIds || []).some((cid: string) => (state.actor?.groups || []).includes(cid)));
+                          return canToggleThis ? (
+                            <button
+                              key={n}
+                              type="button"
+                              disabled={busy || isSavingThis}
+                              className={'pending-item-chip ' + (isDone ? 'is-done' : 'is-pending')}
+                              title={isDone ? 'Concluído · toque novamente para desfazer e voltar a pendente' : 'Pendente · toque para marcar como concluído'}
+                              onClick={() => toggleNeedItem(item, n)}
+                            >
+                              {isDone ? <Check size={13} strokeWidth={2.6} /> : isPhotoNeed ? <Camera size={13} strokeWidth={2.2} /> : null}
+                              <span>{n}</span>
+                            </button>
+                          ) : (
+                            <span
+                              key={n}
+                              className={'pending-item-chip is-readonly ' + (isDone ? 'is-done' : 'is-pending')}
+                            >
+                              {isDone ? <Check size={13} strokeWidth={2.6} /> : isPhotoNeed ? <Camera size={13} strokeWidth={2.2} /> : null}
+                              <span>{n}</span>
+                            </span>
+                          );
+                        })}
                       </div>
                       {item.returnReasons && <small style={{ display: 'block', marginTop: 4 }}>Retorno: {item.returnReasons}</small>}
                       {item.comments && <small style={{ display: 'block', marginTop: 2 }}>{item.comments}</small>}
