@@ -2,6 +2,7 @@ import {
   DEFAULT_MINIMUM_WAGE,
   buildPpiHouseholdRows,
   computeBrDerived,
+  normalizeBrStaffName,
 } from '../server/br-registrations';
 import { download } from './spreadsheets';
 
@@ -475,8 +476,17 @@ export async function buildOfficialBrPacketBytes(
   const regLongDate = fmtLongDatePt(regIsoDate);
   const ppiIsoDate = String(reg.ppiDate || regIsoDate).trim();
   const completedIso = String(reg.completedOn || regIsoDate).trim();
-  const witness = cleanText(reg.witnessName || reg.completedBy || reg.ppiInterviewer || 'Daniel Tenório');
-  const filledBy = cleanText(reg.completedBy || reg.ppiInterviewer || 'Daniel Tenório');
+  const witness = cleanText(
+    normalizeBrStaffName(reg.witnessName) ||
+      normalizeBrStaffName(reg.completedBy) ||
+      normalizeBrStaffName(reg.ppiInterviewer) ||
+      'Daniel Tenório'
+  );
+  const filledBy = cleanText(
+    normalizeBrStaffName(reg.completedBy) ||
+      normalizeBrStaffName(reg.ppiInterviewer) ||
+      'Daniel Tenório'
+  );
   const rgCpfText = [g.rg, g.cpf].filter(Boolean).join(' / ');
   const isLegalAdult = d.childAge !== null && d.childAge >= 18;
   const wantPage = (idx: number) => !pageIndices || pageIndices.includes(idx);

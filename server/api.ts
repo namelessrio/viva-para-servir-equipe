@@ -10,7 +10,7 @@ import {runtimeEnv as env} from './runtime-env';
 import {readSessionFromRequest,hashPassword} from './auth';
 import {can,canAssignClassTeachers,isDirector,ownPerson,personView,formatKimono,projectState,profiles,validDay,canTransition,letterStage,validateReplacement,csvCell,monday,age,type Actor} from './policy';
 import {demonstration} from './demo';
-import {BR_DEFAULTS,applySharedFamilyData,availableBrGapCodes,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,evaluateBrCompleteness,findMatchingFamilyRecords,nextBrCode,nextVpsCode,normalizeBrCodeInput,normalizeSex} from './br-registrations';
+import {BR_DEFAULTS,applySharedFamilyData,availableBrGapCodes,brAddressLine,brToExcelRow,computeBrDerived,determineBrPrograms,evaluateBrCompleteness,findMatchingFamilyRecords,isBiaStaffName,nextBrCode,nextVpsCode,normalizeBrCodeInput,normalizeBrStaffName,normalizeSex} from './br-registrations';
 import {healthStageLabel,isHealthCompletedStatus,nextVpsLetterCode,normalizeHealthStatus,normalizeVpsLetterType,planVpsLetterRenumbering,replaceLetterCodeText,resolveHealthStage} from './vps-letters';
 import {buildVpsLetterEmail,emailProviderStatusAsync,sendExternalEmail} from './vps-email';
 import {canUseMailbox} from './mailbox';
@@ -22,6 +22,8 @@ const str=(v:any,max=500)=>String(v??'').trim().slice(0,max);
 const id=()=>crypto.randomUUID();
 const isAnaActor=(u:Actor)=>u.id==='anna'||String(u.username||'').toLowerCase()==='ana';
 const isRamonActor=(u:Actor)=>u.id==='ramon'||String(u.username||'').toLowerCase()==='ramon';
+const isBiaActor=(u:Actor)=>u.id==='bia'||String(u.username||'').toLowerCase()==='bia'||isBiaStaffName(u.name);
+const brDefaultStaffName=(u:Actor)=>isBiaActor(u)?'Daniel Tenório':normalizeBrStaffName(u.name,'Daniel Tenório');
 const stripEntityMeta=(rec:any)=>{if(!rec||typeof rec!=='object')return null;const copy={...rec};delete copy.version;delete copy.archived;delete copy.derived;return copy};
 const DIFF_LABELS:Record<string,string>={name:'Nome',codeBr:'Código BR',codeVps:'Código VPS',birth:'Nascimento',sex:'Sexo',status:'Situação',phone:'Telefone',mother:'Mãe',motherPhone:'Tel. mãe',father:'Pai',fatherPhone:'Tel. pai',guardian:'Responsável',guardianName:'Responsável',guardianPhone:'Tel. responsável',guardianCpf:'CPF responsável',street:'Endereço',address:'Endereço',weight:'Peso',height:'Altura',schoolName:'Escola',grade:'Série',schoolShift:'Turno',education:'Escolaridade',kimono:'Kimono',body:'Texto',type:'Tipo',due:'Prazo',letterCode:'Código da carta',notes:'Observações',ppiAnswers:'Respostas PPI',household:'Moradores',governmentBenefitAmount:'Benefício',householdNetIncome:'Renda'};
 function summarizePostChange(kind:string,before:any,after:any):string{
@@ -327,7 +329,8 @@ async function state(u:Actor,month=today().slice(0,7)){
  const brActiveCount=realBr.filter((r:any)=>r.status==='ativo').length;
  const brPreCount=realBr.filter((r:any)=>(r.status||'pré-cadastro')==='pré-cadastro').length;
  const brCapacity=35;
- const brRegistrations=can(u,'view','brRegistrations')?{rows:allBrRows,capacity:brCapacity,active:brActiveCount,remaining:Math.max(0,brCapacity-brActiveCount),preregistrations:brPreCount,nextCodeBr:nextBrCode(all.people,allBrRows),availableGaps:availableBrGapCodes(all.people,allBrRows),nextCodeVps:nextVpsCode(all.people),canActivate:isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id),defaults:{...BR_DEFAULTS,completedOn:today(),ppiDate:today(),completedBy:u.name,ppiInterviewer:u.name}}:null;
+ const brStaffName=brDefaultStaffName(u);
+ const brRegistrations=can(u,'view','brRegistrations')?{rows:allBrRows,capacity:brCapacity,active:brActiveCount,remaining:Math.max(0,brCapacity-brActiveCount),preregistrations:brPreCount,nextCodeBr:nextBrCode(all.people,allBrRows),availableGaps:availableBrGapCodes(all.people,allBrRows),nextCodeVps:nextVpsCode(all.people),canActivate:isDirector(u)||['doje','valeria','jonathas'].includes(u.username||u.id),defaults:{...BR_DEFAULTS,completedOn:today(),ppiDate:today(),completedBy:brStaffName,ppiInterviewer:brStaffName,...(isBiaActor(u)?{witnessName:'Daniel Tenório'}:{})}}:null;
  const enrichedPu=(all.profileUpdates||[]).map((item:any)=>{
   const person=allPeopleMap.get(item.personId)||all.people.find((p:any)=>item.code&&(p.codeBr===item.code||p.codeVps===item.code));
   const classIds=person?.classIds?.length?person.classIds:(item.assignedClassIds||[]);
@@ -761,7 +764,15 @@ export async function handle(req:Request){try{
   }
   const at=stamp();
   const nextHousehold=Array.isArray(input.household??old?.household)?(input.household??old?.household).map((m:any)=>m&&m.source==='child'?{...m,codeBr}:m):[];
-  const next={...BR_DEFAULTS,...old,...input,id:old?.id||id(),codeBr,household:nextHousehold,status:old?.status||'pré-cadastro',codeLocked:locked,createdAt:old?.createdAt||at,updatedAt:at,updatedBy:u.id,completedBy:str(input.completedBy??old?.completedBy??u.name,150),completedOn:str(input.completedOn??old?.completedOn??today(),10)};
+  const rawCompletedBy=str(input.completedBy??old?.completedBy??brDefaultStaffName(u),150);
+  const rawPpiInterviewer=str(input.ppiInterviewer??old?.ppiInterviewer??brDefaultStaffName(u),150);
+  const rawWitnessName=str(input.witnessName??old?.witnessName??'',150);
+  const filledByBia=(!old&&isBiaActor(u))||isBiaStaffName(rawCompletedBy)||isBiaStaffName(rawPpiInterviewer)||isBiaStaffName(rawWitnessName);
+  const completedBy=normalizeBrStaffName(rawCompletedBy,'Daniel Tenório');
+  const ppiInterviewer=normalizeBrStaffName(rawPpiInterviewer,completedBy);
+  const witnessName=rawWitnessName?normalizeBrStaffName(rawWitnessName,'Daniel Tenório'):(filledByBia?'Daniel Tenório':'');
+  const rawLastFilledByName=input.lastFilledByName??old?.lastFilledByName;
+  const next={...BR_DEFAULTS,...old,...input,id:old?.id||id(),codeBr,household:nextHousehold,status:old?.status||'pré-cadastro',codeLocked:locked,createdAt:old?.createdAt||at,updatedAt:at,updatedBy:u.id,completedBy,ppiInterviewer,witnessName,...(rawLastFilledByName?{lastFilledByName:normalizeBrStaffName(rawLastFilledByName,'Daniel Tenório')}:{}),completedOn:str(input.completedOn??old?.completedOn??today(),10)};
   delete next.derived;
   const saved=await write(u,'brRegistrations',next,old,old?'atualizar inscrição BR':'criar inscrição BR');
   if(isAnaActor(u)){

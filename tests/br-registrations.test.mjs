@@ -672,3 +672,27 @@ test('siblings with same full guardian name match even when one lacks CPF or has
   assert.equal(next.birth, '2022-11-07');
   assert.equal(next.codeBr, '');
 });
+
+test('normalizeBrStaffName replaces Bia / Beatriz with Daniel Tenório while preserving other staff', () => {
+  assert.equal(br.normalizeBrStaffName('Bia'), 'Daniel Tenório');
+  assert.equal(br.normalizeBrStaffName('bia '), 'Daniel Tenório');
+  assert.equal(br.normalizeBrStaffName('Beatriz'), 'Daniel Tenório');
+  assert.equal(br.normalizeBrStaffName('Beatriz Ribeiro '), 'Daniel Tenório');
+  assert.equal(br.normalizeBrStaffName('Dojeilson Silva'), 'Dojeilson Silva');
+  assert.equal(br.normalizeBrStaffName('Valéria Emily Lima de Alencar'), 'Valéria Emily Lima de Alencar');
+  assert.equal(br.normalizeBrStaffName('', 'Daniel Tenório'), 'Daniel Tenório');
+
+  const row = br.brToExcelRow(
+    {
+      ...br.BR_DEFAULTS,
+      codeBr: 'BR066500382',
+      name: 'Bernardo Silva dos Santos',
+      completedBy: 'Bia',
+      ppiInterviewer: 'Bia',
+      witnessName: 'Beatriz Ribeiro ',
+    },
+    '2026-12-16'
+  );
+  assert.equal(row['Preenchido por'], 'Daniel Tenório');
+  assert.equal(row['Entrevistador PPI'], 'Daniel Tenório');
+});

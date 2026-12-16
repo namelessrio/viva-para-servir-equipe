@@ -59,6 +59,7 @@ import {
   listKnownFamilySources,
   normalizeBenefitName,
   normalizeBrCodeInput,
+  normalizeBrStaffName,
   resolveHouseholdMembers,
 } from '../server/br-registrations';
 import { downloadBrFullPacketPdf } from './br-documents';
@@ -352,6 +353,9 @@ export default function BrRegistrationsPanel({
       ...br.defaults,
       minimumWage: r.minimumWage || String(DEFAULT_MINIMUM_WAGE),
       ...r,
+      completedBy: normalizeBrStaffName(r.completedBy || br.defaults.completedBy),
+      ppiInterviewer: normalizeBrStaffName(r.ppiInterviewer || br.defaults.ppiInterviewer),
+      witnessName: normalizeBrStaffName(r.witnessName),
       household: buildPpiHouseholdRows(r, state.today),
       ppiAnswers: { ...(r.ppiAnswers || {}) },
     };
@@ -801,7 +805,7 @@ export default function BrRegistrationsPanel({
                         {d.unborn ? 'Ainda não nasceu' : d.childAge !== null ? `${d.childAge} anos` : 'Idade não informada'} ·{' '}
                         {isHomeCare ? 'Atendimento no lar' : 'Atendimento no Projeto (BR)'}
                       </small>
-                      <small>Preenchido por: {r.completedBy || '—'}</small>
+                      <small>Preenchido por: {normalizeBrStaffName(r.completedBy) || '—'}</small>
                     </td>
                     <td>
                       <strong>{r.guardianName || r.motherName || '—'}</strong>

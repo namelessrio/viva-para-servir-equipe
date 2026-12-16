@@ -220,6 +220,21 @@ export const BR_NOTE_TYPE_OPTIONS = ['Explicação da Foto', 'Explicação da Ed
 
 export const DEFAULT_MINIMUM_WAGE = 1621;
 
+export const BR_BIA_REPLACEMENT_NAME = 'Daniel Tenório';
+
+export function isBiaStaffName(value: unknown): boolean {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) return false;
+  return /^(bia|beatriz)(\b|\s|$)/i.test(trimmed);
+}
+
+export function normalizeBrStaffName(value: unknown, fallback = ''): string {
+  const trimmed = String(value ?? '').trim();
+  if (!trimmed) return fallback;
+  if (isBiaStaffName(trimmed)) return BR_BIA_REPLACEMENT_NAME;
+  return trimmed;
+}
+
 export const BR_DEFAULTS = {
   churchName: 'Primeira Igreja Batista em Canapi',
   projectName: 'Viva para Servir',
@@ -908,7 +923,7 @@ export function brToExcelRow(reg: Record<string, any>, today: string): Record<st
     'Tipo de programa': reg.fundingType || '',
     'Local de atendimento': reg.serviceType || '',
     'Data do preenchimento': reg.completedOn || '',
-    'Preenchido por': reg.completedBy || '',
+    'Preenchido por': normalizeBrStaffName(reg.completedBy),
     'Nome em caracteres não latinos / não se aplica': reg.nonLatinName || '',
     'Nome de preferência': reg.preferredName || '',
     'Gênero': reg.sex || '',
@@ -975,7 +990,7 @@ export function brToExcelRow(reg: Record<string, any>, today: string): Record<st
     'Doenças crônicas': joinList(reg.chronicIllnesses),
     'Condições de desenvolvimento mental': joinList(reg.mentalConditions),
     'Data da entrevista PPI': reg.ppiDate || '',
-    'Entrevistador PPI': reg.ppiInterviewer || '',
+    'Entrevistador PPI': normalizeBrStaffName(reg.ppiInterviewer),
     'Confirmei todos os moradores da residência': reg.householdConfirmed || '',
     'Observações da visita, situações especiais e critérios adicionais': reg.observations || '',
     'Benefício do governo — qual': reg.governmentBenefitName || '',
