@@ -1,5 +1,5 @@
 'use client';
-import { Camera, Mail } from 'lucide-react';
+import { Camera, Mail, PenLine } from 'lucide-react';
 
 export type PendingSummaryEntry = {
   hasPending?: boolean;
@@ -8,6 +8,7 @@ export type PendingSummaryEntry = {
   profileUpdate?: number;
   gifts?: number;
   compassionPhoto?: boolean;
+  pendingSignature?: boolean;
 };
 
 export default function CompassionPendingIcons({
@@ -23,7 +24,8 @@ export default function CompassionPendingIcons({
   const hasPhoto = Boolean(info.compassionPhoto);
   const letterCount = Number(info.letters || 0);
   const hasLetter = letterCount > 0;
-  if (!hasPhoto && !hasLetter) return null;
+  const hasSignature = Boolean(info.pendingSignature);
+  if (!hasPhoto && !hasLetter && !hasSignature) return null;
 
   return (
     <span className="pending-icons-inline">
@@ -43,6 +45,15 @@ export default function CompassionPendingIcons({
           aria-label={letterCount === 1 ? 'Carta pendente' : `${letterCount} cartas pendentes`}
         >
           <Mail size={13} strokeWidth={2.3} />
+        </span>
+      )}
+      {hasSignature && (
+        <span
+          className="pending-icon-pill"
+          title="Assinatura do responsável pendente"
+          aria-label="Assinatura do responsável pendente"
+        >
+          <PenLine size={13} strokeWidth={2.3} />
         </span>
       )}
     </span>
