@@ -588,24 +588,28 @@ export default function BrRegistrationsPanel({
           next.serviceType = a < 3 ? 'Atendimento no Lar' : 'Atendimento no Projeto';
         }
       }
-      const gIsMother = String(next.guardianIsMother || 'Sim').toLowerCase() !== 'não';
-      // Zero rework: keep Mother -> Guardian synced when Mother is the primary guardian
+      // Keep Mother and Guardian fields independently editable; only copy Mother -> Guardian when explicitly choosing "Sim"
       if (k === 'guardianIsMother' && v === 'Sim') {
-        next.guardianName = next.motherName || next.guardianName || '';
-        next.guardianBirth = next.motherBirth || next.guardianBirth || '';
-        next.guardianCpf = next.motherCpf || next.guardianCpf || '';
-        next.guardianPhone = next.motherPhone || next.guardianPhone || '';
+        if (next.motherName) next.guardianName = next.motherName;
+        if (next.motherBirth) next.guardianBirth = next.motherBirth;
+        if (next.motherCpf) next.guardianCpf = next.motherCpf;
+        if (next.motherPhone) next.guardianPhone = next.motherPhone;
         next.guardianRelationship = 'Mãe';
-      } else if (gIsMother) {
-        if (k === 'motherName') next.guardianName = v;
-        if (k === 'motherBirth') next.guardianBirth = v;
-        if (k === 'motherCpf') next.guardianCpf = v;
-        if (k === 'motherPhone') next.guardianPhone = v;
-        if (k === 'guardianName') next.motherName = v;
-        if (k === 'guardianBirth') next.motherBirth = v;
-        if (k === 'guardianCpf') next.motherCpf = v;
-        if (k === 'guardianPhone') next.motherPhone = v;
+      } else if (k === 'guardianIsMother' && v === 'Não') {
+        if (String(next.guardianRelationship || '').trim().toLowerCase() === 'mãe') {
+          next.guardianRelationship = '';
+        }
+      } else if (['motherName', 'guardianName'].includes(k)) {
+        const mNorm = String(next.motherName || '').trim().toLowerCase();
+        const gNorm = String(next.guardianName || '').trim().toLowerCase();
+        if (mNorm && gNorm && mNorm !== gNorm) {
+          next.guardianIsMother = 'Não';
+          if (String(next.guardianRelationship || '').trim().toLowerCase() === 'mãe') {
+            next.guardianRelationship = '';
+          }
+        }
       }
+      const gIsMother = String(next.guardianIsMother || 'Sim').toLowerCase() !== 'não';
       // Keep linked household rows synced automatically when editing child/mother/father
       if (['name', 'birth', 'motherName', 'motherBirth', 'fatherName', 'fatherBirth'].includes(k) && Array.isArray(next.household)) {
         next.household = next.household.map((m: Row) => {
